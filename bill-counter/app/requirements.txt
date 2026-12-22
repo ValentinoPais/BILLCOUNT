@@ -1,0 +1,24 @@
+# Dependencias del detector. Instalar con: pip install -r requirements.txt
+ultralytics>=8.4          # YOLO + la integracion de ByteTrack
+opencv-contrib-python     # captura y anotacion de video
+
+# contrib y no opencv-python a secas: mediapipe depende de opencv-contrib, y
+# tener las DOS distribuciones en el mismo entorno es tener dos paquetes
+# peleandose el mismo namespace `cv2`. contrib es un superconjunto, asi que con
+# una sola alcanza para los dos.
+lap>=0.5.12               # requerido por el tracker ByteTrack
+mysql-connector-python    # persistencia de billetes en Percona/MySQL
+mediapipe>=0.10.18        # landmarks de manos, para el modo gesto
+
+# Por que mediapipe y no un modelo de pose de YOLO: hacen falta las PUNTAS DE
+# LOS DEDOS, que es donde la mano toca el billete. Un modelo de pose de cuerpo
+# llega hasta la muneca y ahi se termina.
+
+# Deliberadamente NO estan (y conviene que siga asi hasta que hagan falta):
+#   insightface / onnxruntime -> reconocimiento facial. BillCount no identifica
+#     personas: cuenta billetes. Agregarlo sumaria ~1GB de imagen y un problema
+#     de datos personales que este proyecto no necesita tener.
+#   openvino -> acelerador de inferencia en CPU. Vale la pena cuando run.py
+#     implemente el camino INFERENCE_ENGINE; hoy seria un import que nadie usa.
+#
+# Nota: ultralytics instala PyTorch (CPU) automaticamente.

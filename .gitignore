@@ -1,0 +1,31 @@
+# Secretos y configuracion local
+.env
+db/.env
+
+# Datos y salidas (nunca al repo)
+reportes/
+data/*
+!data/.gitkeep
+clips/*
+!clips/.gitkeep
+bill-counter/app/models/*
+!bill-counter/app/models/.gitkeep
+bill-counter/app/runs/
+bill-counter/app/datasets/
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Modelos y videos sueltos
+*.pt
+*.onnx
+*.mp4
+*.mov
+*.avi
+
+# Sistema
+.DS_Store
+Thumbs.db

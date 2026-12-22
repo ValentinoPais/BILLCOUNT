@@ -1,0 +1,2 @@
+flask>=3.0
+mysql-connector-python   # lee los billetes contados para el autocalibrado

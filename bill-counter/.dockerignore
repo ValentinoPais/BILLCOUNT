@@ -1,0 +1,6 @@
+app/models/*
+!app/models/.gitkeep
+app/runs/
+app/datasets/
+**/__pycache__/
+**/*.pyc

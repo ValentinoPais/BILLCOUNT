@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Billete #{{ bill_id }} · BillCount</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* Mismo lenguaje que el resto de la web: los tokens, la tipografia y los
+     radios salen del muro. Lo unico nuevo es la forma -- un modal en vez de una
+     pagina -- porque revisar un billete es una parada corta arriba del muro, no
+     un lugar al que uno se muda. */
+  :root{
+    --bg:#0e0f13; --panel:#161920; --border:#232833; --muted:#6b7280;
+    --ink:#fff; --accent:#3b6ef5; --ok:#3ddc84; --warn:#f5a524; --danger:#e5484d;
+    --font:"Plus Jakarta Sans", system-ui, "Segoe UI", Arial, sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--ink);font-family:var(--font)}
+
+  /* El fondo oscurecido. Existe para que se lea como "esto esta ARRIBA del
+     muro": sin el, el modal es una pagina con bordes redondeados. */
+  .fondo{position:fixed;inset:0;background:rgba(5,6,9,.72);
+         backdrop-filter:blur(3px);z-index:1}
+
+  .modal{position:relative;z-index:2;width:min(1180px, calc(100vw - 32px));
+         margin:16px auto;background:var(--panel);border:1px solid var(--border);
+         border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.55);
+         display:flex;flex-direction:column;overflow:hidden}
+
+  .modal-cab{display:flex;align-items:center;gap:12px;padding:12px 14px;
+             border-bottom:1px solid var(--border);background:#12151b}
+  .titulo-zona{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
+  h1{font-size:16px;margin:0;font-weight:600;white-space:nowrap}
+  h2{font-size:15px;margin:0;font-weight:600}
+  .cab-acciones{margin-left:auto;display:flex;align-items:center;gap:6px}
+
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{font-size:12px;padding:3px 9px;border-radius:999px;background:#0e1116;
+        border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+  .chip b{color:var(--ink);font-weight:600}
+  .chip.ok{border-color:rgba(61,220,132,.35);color:var(--ok)}
+  .chip.doubtful{border-color:rgba(245,165,36,.35);color:var(--warn)}
+
+  .paso,.cerrar{display:flex;align-items:center;justify-content:center;
+                width:32px;height:32px;border-radius:9px;border:1px solid var(--border);
+                background:#0e1116;color:var(--muted);text-decoration:none;
+                font-size:16px;line-height:1;cursor:pointer;font-family:inherit}
+  .paso:hover,.cerrar:hover{color:var(--ink);border-color:#3a4150}
+  .cerrar{font-size:22px;margin-left:6px}
+  .paso.apagado{opacity:.3;pointer-events:none}
+
+  .cuerpo{display:flex;flex-direction:column;min-height:0}
+
+  /* EL VIDEO. Todo lo que se opera vive ENCIMA de el: los pasos de frame a los
+     costados y la barra abajo. Poner esos controles afuera empuja la imagen
+     hacia arriba y en una pantalla de notebook el billete deja de verse. */
+  .lienzo{position:relative;background:#000;display:flex;align-items:center;
+          justify-content:center;min-height:260px}
+  .lienzo img{max-width:100%;max-height:min(66vh, 620px);display:block}
+  .lienzo canvas{position:absolute;pointer-events:none}
+  .vacio{color:var(--muted);font-size:14px;padding:44px 20px;text-align:center;
+         line-height:1.6;max-width:46ch}
+
+  .caret{position:absolute;top:50%;transform:translateY(-50%);
+         width:44px;height:76px;border:1px solid rgba(255,255,255,.22);
+         border-radius:10px;background:rgba(14,17,22,.82);color:#fff;
+         font-size:20px;cursor:pointer;display:flex;align-items:center;
+         justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+  .caret:hover:not(:disabled){background:rgba(59,110,245,.75)}
+  .caret:disabled{opacity:.22;cursor:default}
+  .caret.izq{left:8px}
+  .caret.der{right:8px}
+
+  .porque-btn{position:absolute;right:12px;bottom:52px;z-index:3;
+              background:var(--accent);color:#fff;border:0;border-radius:10px;
+              padding:9px 14px;font-family:inherit;font-size:13.5px;
+              font-weight:600;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+  .porque-btn:hover{filter:brightness(1.12)}
+  .porque-btn:disabled{opacity:.45;cursor:default}
+
+  .scrub{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;
+         gap:10px;padding:10px 14px;
+         background:linear-gradient(to top, rgba(0,0,0,.78), rgba(0,0,0,0))}
+  .scrub button{background:rgba(255,255,255,.12);color:#fff;border:0;
+                border-radius:8px;width:30px;height:28px;cursor:pointer;
+                font-family:inherit;font-size:12px}
+  .scrub button:disabled{opacity:.35;cursor:default}
+  input[type=range]{flex:1;min-width:80px;accent-color:var(--accent)}
+  .contador{font-family:var(--mono);font-size:12.5px;color:#d7dbe2;
+            font-variant-numeric:tabular-nums;white-space:nowrap}
+
+  /* LA TIRA DE FRAMES, abajo y a lo ancho. Es el mapa de la vida del billete:
+     la linea de tiempo dice QUE eligio en cada frame y las miniaturas dejan
+     saltar al que interesa. */
+  .tira-zona{padding:10px 12px 4px;border-top:1px solid var(--border)}
+  .tiempo{display:flex;gap:2px;height:16px;align-items:stretch;margin-bottom:8px}
+  .tiempo span{flex:1 1 0;border-radius:2px;background:#232833;cursor:pointer;min-width:3px}
+  .tiempo span.actual{outline:2px solid var(--accent);outline-offset:1px}
+  .tiras{display:flex;gap:5px;overflow-x:auto;padding-bottom:6px}
+  .tiras button{padding:0;border-radius:7px;overflow:hidden;flex:0 0 auto;
+                width:76px;height:44px;border:1px solid var(--border);
+                background:#000;cursor:pointer}
+  .tiras button.actual{border-color:var(--accent)}
+  .tiras img{width:100%;height:100%;object-fit:cover;display:block}
+
+  .capas{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);
+         padding:8px 14px 12px;border-top:1px solid var(--border)}
+  .capas label{display:flex;align-items:center;gap:5px;cursor:pointer;user-select:none}
+
+  /* SEGUNDO NIVEL. Va encima del primero y no al costado: lo que explica una
+     decision se lee cuando se pregunta, y el resto del tiempo estorba. */
+  .modal-info{position:fixed;inset:0;z-index:5;display:flex;align-items:center;
+              justify-content:center;padding:16px;background:rgba(5,6,9,.6);
+              backdrop-filter:blur(2px)}
+  .modal-info[hidden]{display:none}
+  .info-caja{width:min(560px, 100%);max-height:min(84vh, 900px);
+             background:var(--panel);border:1px solid var(--border);
+             border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.6);
+             display:flex;flex-direction:column;overflow:hidden}
+  .info-cuerpo{overflow-y:auto;padding:12px 14px 16px;display:flex;
+               flex-direction:column;gap:12px}
+
+  .caja{background:#12151b;border:1px solid var(--border);border-radius:12px;
+        padding:11px 13px}
+  .caja h3{font-size:11px;letter-spacing:.09em;text-transform:uppercase;
+           color:var(--muted);margin:0 0 9px;font-weight:600}
+  dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:13px}
+  dt{color:var(--muted)}
+  dd{margin:0;text-align:right;font-family:var(--mono);
+     font-variant-numeric:tabular-nums;word-break:break-word}
+  .porque{font-size:13px;line-height:1.6;color:#c7cbd4;margin:0}
+  .porque b{color:var(--ink)}
+  .dets{list-style:none;margin:0;padding:0;font-size:12.5px}
+  .dets li{display:flex;align-items:center;gap:8px;padding:5px 0;
+           border-bottom:1px solid var(--border)}
+  .dets li:last-child{border-bottom:none}
+  .dets li.elegida{color:var(--ok);font-weight:600}
+  .dets li.fuera{opacity:.45}
+  .dets .nota{display:block;color:var(--muted);font-size:11.5px;margin-top:6px;
+              line-height:1.5;font-family:var(--font)}
+  .punto{width:9px;height:9px;border-radius:3px;flex:0 0 auto}
+  .dets .val{margin-left:auto;font-family:var(--mono);color:var(--muted)}
+  .dets li.elegida .val{color:var(--ok)}
+  .leyenda{color:var(--muted);font-size:11px;margin:0 0 8px;font-family:var(--mono)}
+  .votos{list-style:none;margin:0;padding:0;font-size:13px}
+  .votos li{display:flex;align-items:center;gap:8px;padding:3px 0}
+  .votos .barra{height:8px;border-radius:4px;background:var(--accent);flex:0 0 auto}
+  .votos .val{margin-left:auto;font-family:var(--mono);color:var(--muted);font-size:12px}
+
+  @media (max-width:720px){
+    .modal{margin:0;width:100vw;min-height:100vh;border-radius:0;border:0}
+    .caret{width:36px;height:60px}
+    .porque-btn{right:8px;bottom:48px;padding:8px 11px;font-size:12.5px}
+    .tiras button{width:62px;height:38px}
+  }
+</style>
+</head>
+<body>
+  <div class="fondo"></div>
+
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="titulo">
+    <header class="modal-cab">
+      <div class="titulo-zona">
+        <h1 id="titulo">Billete #{{ bill_id }}</h1>
+        <div class="chips" id="chips"></div>
+      </div>
+      <div class="cab-acciones">
+        <!-- Revisar un conteo es mirar billetes EN FILA. Estos dos cambian de
+             BILLETE; los carets grandes de los costados cambian de FRAME. Son
+             dos ejes distintos y por eso estan en lugares distintos. -->
+        <a class="paso" id="ir-anterior" href="#" title="Billete anterior  ·  tecla [">&#8592;</a>
+        <a class="paso" id="ir-siguiente" href="#" title="Billete siguiente  ·  tecla ]">&#8594;</a>
+        <a class="cerrar" id="cerrar" href="/" title="Cerrar  ·  Esc" aria-label="Cerrar">&times;</a>
+      </div>
+    </header>
+
+    <div class="cuerpo">
+      <div class="lienzo" id="lienzo">
+        <p class="vacio" id="vacio">Cargando…</p>
+        <img id="foto" alt="" hidden>
+        <canvas id="capa"></canvas>
+
+        <button class="caret izq" id="anterior" disabled aria-label="Frame anterior">&#10094;</button>
+        <button class="caret der" id="siguiente" disabled aria-label="Frame siguiente">&#10095;</button>
+
+        <button class="porque-btn" id="btn-porque" disabled>¿Por qué se contó?</button>
+
+        <div class="scrub">
+          <button id="play" disabled aria-label="Reproducir">&#9654;</button>
+          <input type="range" id="barra" min="0" max="0" value="0" disabled aria-label="Frame">
+          <span class="contador" id="contador">–</span>
+        </div>
+      </div>
+
+      <div class="tira-zona">
+        <div class="tiempo" id="tiempo" title="Qué denominación eligió en cada frame"></div>
+        <div class="tiras" id="tiras"></div>
+      </div>
+
+      <div class="capas">
+        <label><input type="checkbox" id="c-det" checked> Detecciones</label>
+        <label><input type="checkbox" id="c-manos" checked> Manos</label>
+        <label><input type="checkbox" id="c-gesto" checked> Gesto</label>
+        <label><input type="checkbox" id="c-txt" checked> Etiquetas</label>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-info" id="modal-info" hidden>
+    <div class="info-caja" role="dialog" aria-modal="true" aria-labelledby="info-titulo">
+      <header class="modal-cab">
+        <h2 id="info-titulo">Por qué se contó</h2>
+        <div class="cab-acciones">
+          <button class="cerrar" id="cerrar-info" aria-label="Cerrar">&times;</button>
+        </div>
+      </header>
+      <div class="info-cuerpo">
+        <div class="caja">
+          <p class="porque" id="porque">–</p>
+        </div>
+        <div class="caja">
+          <h3>Qué ve en este frame</h3>
+          <p class="leyenda">d = distancia a los dedos, en radios de mano · a = superficie · c = confianza</p>
+          <ul class="dets" id="dets"><li>–</li></ul>
+        </div>
+        <div class="caja">
+          <h3>Qué votó cada frame</h3>
+          <ul class="votos" id="votos"><li>–</li></ul>
+        </div>
+        <div class="caja">
+          <h3>Las manos</h3>
+          <dl id="detalle-manos"><dt>–</dt><dd>–</dd></dl>
+        </div>
+        <div class="caja">
+          <h3>El billete</h3>
+          <dl id="detalle-billete"><dt>–</dt><dd>–</dd></dl>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  "use strict";
+  // =====================================================================
+  //  La pelicula de un billete. La imagen es el CUADRO ENTERO; todo lo que
+  //  se dibuja encima sale del JSON que guardo el detector, no de pixeles
+  //  quemados en la foto. Por eso las capas se pueden prender y apagar, y
+  //  por eso el dia que haga falta ver otra cosa alcanza con tocar esta
+  //  pagina en vez de volver a correr el video.
+  // =====================================================================
+  const ID = {{ bill_id }};
+  const $ = id => document.getElementById(id);
+  const foto = $("foto"), capa = $("capa"), ctx = capa.getContext("2d");
+  const barra = $("barra"), contador = $("contador"), tiras = $("tiras"), vacio = $("vacio");
+  const COLOR = {contado:"#3ddc84", contando:"#9aa3b2", fallido:"#e5484d"};
+  // Los huesos de la mano, en indices de mediapipe.
+  const HUESOS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],
+                  [10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],
+                  [17,18],[18,19],[19,20],[0,17]];
+  const PUNTAS = [4,8,12,16,20];
+
+  let billete = null, tira = [], i = 0, timer = null;
+
+  const pesos = n => n === null || n === undefined
+    ? "–" : "$" + Number(n).toLocaleString("es-AR");
+
+  function filas(dl, pares){
+    dl.innerHTML = "";
+    for (const [k, v] of pares){
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = v;
+      dl.append(dt, dd);
+    }
+  }
+
+  // ---- dibujo ---------------------------------------------------------
+  function dibujar(){
+    const r = foto.getBoundingClientRect();
+    const p = foto.parentElement.getBoundingClientRect();
+    const W = Math.max(1, Math.round(r.width)), H = Math.max(1, Math.round(r.height));
+    capa.width = W; capa.height = H;
+    capa.style.width = W + "px"; capa.style.height = H + "px";
+    capa.style.left = Math.round(r.left - p.left) + "px";
+    capa.style.top = Math.round(r.top - p.top) + "px";
+    ctx.clearRect(0, 0, W, H);
+    const f = tira[i];
+    if (!f || !f.datos) return;
+    const d = f.datos;
+
+    if ($("c-det").checked) for (const det of (d.detecciones || [])){
+      const [x1,y1,x2,y2] = det.caja;
+      const x = x1*W, y = y1*H, w = (x2-x1)*W, h = (y2-y1)*H;
+      const col = det.elegido ? COLOR.contado : (COLOR[det.estado] || COLOR.contando);
+      if (det.elegido){ ctx.fillStyle = "rgba(61,220,132,.16)"; ctx.fillRect(x,y,w,h); }
+      ctx.strokeStyle = col;
+      ctx.lineWidth = det.elegido ? 3 : 1.5;
+      ctx.strokeRect(x, y, w, h);
+      if ($("c-txt").checked){
+        const txt = (det.clase ? pesos(det.clase) : "?") +
+                    (det.conf != null ? "  " + det.conf.toFixed(2) : "");
+        etiqueta(txt, x, y - 4, col);
+      }
+    }
+
+    if ($("c-manos").checked) for (const m of (d.manos || [])){
+      const cuenta = m.rol === "cuenta";
+      const col = cuenta ? "#78dc78" : "rgba(120,220,120,.42)";
+      ctx.strokeStyle = col; ctx.lineWidth = cuenta ? 2 : 1;
+      for (const [a,b] of HUESOS){
+        const pa = m.puntos[a], pb = m.puntos[b];
+        if (!pa || !pb) continue;
+        ctx.beginPath(); ctx.moveTo(pa[0]*W, pa[1]*H); ctx.lineTo(pb[0]*W, pb[1]*H); ctx.stroke();
+      }
+      if (cuenta){
+        ctx.fillStyle = col;
+        for (const k of PUNTAS){
+          const p2 = m.puntos[k]; if (!p2) continue;
+          ctx.beginPath(); ctx.arc(p2[0]*W, p2[1]*H, 4, 0, 6.2832); ctx.fill();
+        }
+      }
+      if ($("c-txt").checked && m.puntos[0]){
+        etiqueta(cuenta ? "cuenta" : "sostiene",
+                 m.puntos[0][0]*W + 6, m.puntos[0][1]*H - 6, col);
+      }
+    }
+
+    // EL ALCANCE. Todo lo que cae adentro de este contorno puede ser elegido;
+    // lo de afuera ni se mira. Dibujarlo es la unica forma de discutir la
+    // decision: si el billete que se conto estaba lejos y adentro igual, se ve.
+    const cuentaMano = (d.manos || []).find(m => m.rol === "cuenta");
+    if ($("c-gesto").checked && d.alcance_px && cuentaMano){
+      ctx.strokeStyle = "rgba(120,180,255,.5)";
+      ctx.lineWidth = 1; ctx.setLineDash([3,3]);
+      for (const k of PUNTAS){
+        const pt = cuentaMano.puntos[k]; if (!pt) continue;
+        ctx.beginPath();
+        // Elipse y no circulo: x se normaliza por el ancho y el y por el alto,
+        // asi que un radio igual en las dos es distinto en pixeles.
+        ctx.ellipse(pt[0]*W, pt[1]*H, d.alcance_px*W, d.alcance_px*H, 0, 0, 6.2832);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
+
+    if ($("c-gesto").checked && d.gesto && (d.manos || []).length === 2){
+      const a = d.manos.find(m => m.rol === "sostiene"), b = d.manos.find(m => m.rol === "cuenta");
+      if (a && b && a.puntos[0] && b.puntos[0]){
+        const col = d.gesto.adentro ? COLOR.contado : "#9aa3b2";
+        ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.setLineDash([5,4]);
+        ctx.beginPath();
+        ctx.moveTo(a.puntos[0][0]*W, a.puntos[0][1]*H);
+        ctx.lineTo(b.puntos[0][0]*W, b.puntos[0][1]*H);
+        ctx.stroke(); ctx.setLineDash([]);
+        if ($("c-txt").checked && d.gesto.distancia != null){
+          etiqueta(d.gesto.distancia.toFixed(2) + (d.gesto.adentro ? " ✓" : ""),
+                   (a.puntos[0][0]+b.puntos[0][0])/2*W + 6,
+                   (a.puntos[0][1]+b.puntos[0][1])/2*H - 6, col);
+        }
+      }
+    }
+  }
+
+  function etiqueta(txt, x, y, col){
+    ctx.font = "600 12px ui-monospace, Menlo, monospace";
+    const w = ctx.measureText(txt).width;
+    ctx.fillStyle = "rgba(0,0,0,.62)";
+    ctx.fillRect(x - 2, y - 13, w + 6, 16);
+    ctx.fillStyle = col;
+    ctx.fillText(txt, x + 1, y - 1);
+  }
+
+  // ---- panel ----------------------------------------------------------
+  function panel(f){
+    const d = f.datos || {};
+    const ul = $("dets");
+    ul.innerHTML = "";
+    const dets = d.detecciones || [];
+    if (!dets.length){
+      ul.innerHTML = '<li style="color:var(--muted)">No vio ningún billete en este frame.</li>';
+    }
+    // Ordenadas por CERCANIA a los dedos: es el primer criterio de la regla,
+    // asi que verlas en ese orden deja leer la decision de arriba para abajo.
+    const orden = dets.map((det, n) => ({det, n}))
+                      .sort((a, b) => (a.det.dist ?? 9) - (b.det.dist ?? 9));
+    orden.forEach(({det}) => {
+      const li = document.createElement("li");
+      const lejos = d.alcance != null && det.dist != null && det.dist > d.alcance;
+      li.className = (det.elegido ? "elegida " : "") + (lejos ? "fuera" : "");
+      const col = det.elegido ? COLOR.contado : (COLOR[det.estado] || COLOR.contando);
+      li.innerHTML = '<span class="punto" style="background:' + col + '"></span>' +
+        (det.clase ? pesos(det.clase) : "?") +
+        (det.elegido ? " · elegido" : (lejos ? " · fuera de alcance" : "")) +
+        '<span class="val">' +
+        'd ' + (det.dist != null ? det.dist.toFixed(2) : "–") +
+        ' · a ' + (det.area != null ? det.area.toFixed(3) : "–") +
+        ' · c ' + (det.conf != null ? det.conf.toFixed(2) : "–") +
+        '</span>';
+      ul.appendChild(li);
+    });
+    const nota = porqueGano(dets, d);
+    if (nota){
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="nota">' + nota + '</span>';
+      ul.appendChild(li);
+    }
+
+    const g = d.gesto || {};
+    const manos = d.manos || [];
+    filas($("detalle-manos"), [
+      ["Manos vistas", manos.length],
+      ["Sostiene", manos.some(m => m.rol === "sostiene") ? "sí" : "no"],
+      ["Cuenta", manos.some(m => m.rol === "cuenta") ? "sí" : "no"],
+      ["Distancia", g.distancia != null ? g.distancia.toFixed(3) : "–"],
+      ["Umbral entra / sale", (g.entra ?? "–") + " / " + (g.sale ?? "–")],
+      ["Gesto disparado", g.adentro ? "sí" : "no"],
+      ["Fuera de zona", d.fuera_de_zona ?? "–"],
+      ["Frame del video", f.frame ?? "–"],
+      ["Segundo", f.t != null ? f.t.toFixed(2) + " s" : "–"],
+    ]);
+  }
+
+  // Reproduce en la pantalla la MISMA regla que corrio el detector, para que
+  // la decision se pueda discutir y no solo leer: primero se descarta lo que
+  // esta fuera del alcance de los dedos, y de lo que queda gana el MAS GRANDE.
+  function porqueGano(dets, d){
+    if (!dets.length) return "";
+    const cerca = dets.filter(x => d.alcance == null || x.dist == null || x.dist <= d.alcance);
+    const elegido = dets.find(x => x.elegido);
+    if (!elegido) return "No eligió ninguna: o no había mano que cuenta, o " +
+                          "ninguna detección entró en el alcance de los dedos.";
+    const masCerca = cerca.slice().sort((a,b) => (a.dist ?? 9) - (b.dist ?? 9))[0];
+    let txt = "Ganó <b>" + (elegido.clase ? pesos(elegido.clase) : "?") +
+      "</b> por ser la <b>más grande</b> de las " + cerca.length +
+      " que estaban al alcance (a " + (elegido.area ?? 0).toFixed(3) + ").";
+    if (masCerca && masCerca !== elegido){
+      txt += " La <b>más cercana a los dedos</b> era " +
+        (masCerca.clase ? pesos(masCerca.clase) : "?") +
+        ", a d " + (masCerca.dist ?? 0).toFixed(2) + " contra d " +
+        (elegido.dist ?? 0).toFixed(2) + " — la regla la descartó por ser más chica.";
+    }
+    return txt;
+  }
+
+  // Lo que voto cada frame de la tira, junto. Es el conteo que despues decide
+  // la denominacion, y es donde se ve si la eleccion estuvo estable o saltando
+  // entre dos billetes.
+  function votos(){
+    const cuenta = new Map();
+    let conDatos = 0;
+    for (const f of tira){
+      const e = (f.datos && (f.datos.detecciones || []).find(x => x.elegido)) || null;
+      if (!f.datos) continue;
+      conDatos++;
+      const k = e && e.clase ? e.clase : "(ninguno)";
+      cuenta.set(k, (cuenta.get(k) || 0) + 1);
+    }
+    const ul = $("votos");
+    ul.innerHTML = "";
+    if (!conDatos){ ul.innerHTML = '<li style="color:var(--muted)">Sin datos guardados.</li>'; return; }
+    [...cuenta.entries()].sort((a,b) => b[1] - a[1]).forEach(([k, n]) => {
+      const li = document.createElement("li");
+      const pct = Math.round(n * 100 / conDatos);
+      li.innerHTML = (k === "(ninguno)" ? "ninguno" : pesos(k)) +
+        '<span class="barra" style="width:' + Math.max(4, pct) + 'px"></span>' +
+        '<span class="val">' + n + ' / ' + conDatos + '  ·  ' + pct + '%</span>';
+      ul.appendChild(li);
+    });
+  }
+
+  // Una marca por frame, del color de lo que eligio. Un billete bien contado
+  // es una banda de un solo color; dos colores alternados son dos billetes
+  // peleandose la misma tira.
+  const PALETA = ["#3ddc84","#f5a524","#3b6ef5","#e5484d","#a78bfa","#22d3ee"];
+  function lineaDeTiempo(){
+    const caja = $("tiempo");
+    caja.innerHTML = "";
+    const colores = new Map();
+    tira.forEach((f, n) => {
+      const e = (f.datos && (f.datos.detecciones || []).find(x => x.elegido)) || null;
+      const k = e && e.clase ? e.clase : null;
+      if (k && !colores.has(k)) colores.set(k, PALETA[colores.size % PALETA.length]);
+      const s = document.createElement("span");
+      s.style.background = k ? colores.get(k) : "#232833";
+      s.title = "Frame " + (f.frame ?? n) + " · " + (k ? pesos(k) : "sin elección");
+      s.addEventListener("click", () => mostrar(n));
+      caja.appendChild(s);
+    });
+  }
+
+  function mostrar(n){
+    if (!tira.length) return;
+    i = Math.max(0, Math.min(n, tira.length - 1));
+    const f = tira[i];
+    foto.src = "/tira/" + f.foto;
+    foto.hidden = false;
+    barra.value = i;
+    contador.textContent = (i + 1) + " / " + tira.length;
+    $("anterior").disabled = i === 0;
+    $("siguiente").disabled = i === tira.length - 1;
+    panel(f);
+    for (const b of tiras.children) b.classList.toggle("actual", Number(b.dataset.i) === i);
+    [...$("tiempo").children].forEach((s, n) => s.classList.toggle("actual", n === i));
+  }
+
+  function reproducir(){
+    if (timer){ clearInterval(timer); timer = null; $("play").innerHTML = "&#9654;"; return; }
+    $("play").innerHTML = "&#10073;&#10073;";
+    timer = setInterval(() => {
+      if (i >= tira.length - 1){ mostrar(0); } else { mostrar(i + 1); }
+    }, 350);
+  }
+
+  // Los vecinos por id. Si no hay, el boton queda apagado en vez de
+  // desaparecer: un boton que se va mueve todo lo demas de lugar.
+  function vecinos(b){
+    for (const [id, destino] of [["ir-anterior", b.anterior], ["ir-siguiente", b.siguiente]]){
+      const a = $(id);
+      if (destino){ a.href = "/billete/" + destino; a.classList.remove("apagado"); }
+      else { a.removeAttribute("href"); a.classList.add("apagado"); }
+    }
+  }
+
+  function porque(b){
+    const p = [];
+    p.push("Se contó en el <b>frame " + (b.video_frame ?? "–") + "</b>" +
+      (b.video_time_sec != null ? " (segundo " + b.video_time_sec.toFixed(2) + ")" : "") + ".");
+    if (b.voto != null){
+      p.push("La denominación salió por votación: <b>" + b.voto + "%</b> de <b>" +
+        b.frames + " frames</b> dijeron <b>" + pesos(b.importe) + "</b>.");
+    }
+    if (b.estado === "doubtful"){
+      p.push("Quedó <b>dudoso</b>: se cuenta igual, lo que no está claro es cuánto vale.");
+    } else if (b.estado === "unreadable"){
+      p.push("La <b>serie no se pudo leer</b>. Se cuenta igual.");
+    }
+    if (!tira.length){
+      p.push("<b>No hay película guardada</b> para este billete. Se guarda sólo en " +
+             "modo gesto; los contados en modo línea o track no la tienen.");
+    } else if (tira.length && !tira.some(f => f.datos)){
+      p.push("Hay fotos pero sin datos de qué vio el detector: son de antes de " +
+             "que se guardara la película. Corré <code>migrar.bat</code> y volvé a contar.");
+    }
+    $("porque").innerHTML = p.join(" ");
+  }
+
+  fetch("/api/billete/" + ID, {headers:{"Accept":"application/json"}})
+    .then(r => r.json().catch(() => Promise.reject({error:"el servidor no contestó JSON (HTTP " + r.status + ")"}))
+                      .then(j => r.ok ? j : Promise.reject(j)))
+    .then(b => {
+      billete = b;
+      tira = b.tira || [];
+      $("chips").innerHTML =
+        '<span class="chip"><b>' + pesos(b.importe) + '</b></span>' +
+        '<span class="chip ' + (b.estado || "") + '">' + (b.estado_label || b.estado || "–") + '</span>' +
+        '<span class="chip">' + (b.fecha || "") + ' ' + (b.hora || "") + '</span>';
+      filas($("detalle-billete"), [
+        ["Denominación", pesos(b.importe)],
+        ["Voto", b.voto != null ? b.voto + " %" : "–"],
+        ["Confianza", b.conf != null ? b.conf + " %" : "–"],
+        ["Frames leídos", b.frames ?? "–"],
+        ["Serie", b.serie || "–"],
+        ["Zona", b.zona || "–"],
+        ["Gesto n°", b.track_ref ?? "–"],
+      ]);
+      vecinos(b);
+      porque(b);
+      if (!tira.length){
+        $("btn-porque").disabled = false;
+        vacio.textContent = "Este billete no tiene película guardada. Se guarda en " +
+          "modo gesto; los contados en modo línea, zona o track sólo tienen la foto.";
+        if (b.foto){ foto.src = "/snapshots/" + b.foto; foto.hidden = false; vacio.hidden = true; }
+        return;
+      }
+      vacio.hidden = true;
+      barra.max = tira.length - 1;
+      barra.disabled = false;
+      $("play").disabled = false;
+      $("btn-porque").disabled = false;
+      tira.forEach((f, n) => {
+        const b2 = document.createElement("button");
+        b2.dataset.i = n;
+        b2.title = "Frame " + (f.frame ?? n);
+        b2.innerHTML = '<img src="/tira/' + f.foto + '" alt="" loading="lazy">';
+        b2.addEventListener("click", () => mostrar(n));
+        tiras.appendChild(b2);
+      });
+      votos();
+      lineaDeTiempo();
+      mostrar(0);
+    })
+    .catch(e => { vacio.textContent = (e && e.error) || "No pude cargar el billete."; });
+
+  // ---- el modal de "por que se conto" ---------------------------------
+  function info(abierto){
+    $("modal-info").hidden = !abierto;
+  }
+  $("btn-porque").addEventListener("click", () => info(true));
+  $("cerrar-info").addEventListener("click", () => info(false));
+  $("modal-info").addEventListener("click", ev => {
+    // Click en el fondo cierra; click adentro de la caja, no.
+    if (ev.target === $("modal-info")) info(false);
+  });
+
+  foto.addEventListener("load", dibujar);
+  window.addEventListener("resize", dibujar);
+  for (const id of ["c-det","c-manos","c-gesto","c-txt"]) $(id).addEventListener("change", dibujar);
+  $("anterior").addEventListener("click", () => mostrar(i - 1));
+  $("siguiente").addEventListener("click", () => mostrar(i + 1));
+  $("play").addEventListener("click", reproducir);
+  barra.addEventListener("input", () => mostrar(Number(barra.value)));
+  document.addEventListener("keydown", ev => {
+    if (ev.key === "ArrowLeft"){ mostrar(i - 1); ev.preventDefault(); }
+    if (ev.key === "ArrowRight"){ mostrar(i + 1); ev.preventDefault(); }
+    if (ev.key === " "){ reproducir(); ev.preventDefault(); }
+    // Esc cierra de a un nivel: primero la explicacion, despues el billete.
+    if (ev.key === "Escape"){
+      if (!$("modal-info").hidden){ info(false); } else { location.href = "/"; }
+    }
+    // Las flechas ya mueven los FRAMES de este billete; los corchetes cambian
+    // de billete. Dos ejes distintos, dos teclas distintas.
+    if (ev.key === "[" && billete && billete.anterior){ location.href = "/billete/" + billete.anterior; }
+    if (ev.key === "]" && billete && billete.siguiente){ location.href = "/billete/" + billete.siguiente; }
+  });
+})();
+</script>
+</body>
+</html>

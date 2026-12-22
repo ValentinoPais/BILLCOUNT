@@ -1,0 +1,19 @@
+# ByteTrack tuned for counting at low fps (~8-9): keep the SAME track ID across the
+# line even when a fast-moving cup barely overlaps frame-to-frame. The failure we
+# fight is ID churn -- the cup gets a new ID at the crossing and loses its origin
+# history, so the count is missed.
+#   - match_thresh 0.95: very lenient IoU association -> survives large per-frame jumps.
+#   - track_buffer 60: keep a lost track alive longer (~7.5s at 8fps) so the cup
+#     re-associates to the same ID after a brief miss instead of starting a new one.
+#   - new_track_thresh 0.50: make a NEW ID harder to spawn, so a re-detected cup
+#     prefers re-attaching to the existing (buffered) track. Cups dwell in the origin
+#     zone (high conf there), so the track still starts cleanly at origin.
+#   - track_low_thresh 0.10: still feed low-conf (motion-blurred) boxes into the
+#     second association to keep moving tracks alive.
+tracker_type: bytetrack
+track_high_thresh: 0.20
+track_low_thresh: 0.10
+new_track_thresh: 0.50
+track_buffer: 60
+match_thresh: 0.95
+fuse_score: true

@@ -1,0 +1,882 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BILLCOUNT</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='78' x='50' text-anchor='middle' font-size='86' font-family='sans-serif' font-weight='bold' fill='%233b6ef5'%3E%24%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root{
+      --bg:#0e0f13; --sidebar:#161920; --border:#232833;
+      --icon:#6b7280; --icon-hover:#ffffff; --accent-primary:#3b6ef5;
+      --nav-bg:#161a21; --nav-border:#2a2f3a; --nav:48px; --glyph:28px;
+      --font:"Plus Jakarta Sans", system-ui, "Segoe UI", Arial, sans-serif;
+      --modal-bg:#1a1e26; --modal-head:#14171d; --modal-border:#2a2f3a;
+      --input-bg:#12151b; --danger:#e5484d; --ok:#3ddc84; --warn:#f5a524;
+    }
+    *{ box-sizing:border-box; }
+    html,body{ height:100%; margin:0; }
+    body{ background:var(--bg); color:var(--icon-hover); font-family:var(--font); display:flex; min-height:100vh; overflow:hidden; }
+
+    /* ---------- Barra lateral ---------- */
+    .sidebar{
+      width:72px; flex:0 0 72px; background:var(--sidebar); border-right:1px solid var(--border);
+      display:flex; flex-direction:column; align-items:center; padding:16px 0 16px; gap:12px;
+      position:relative; z-index:40;
+    }
+    .nav-btn{
+      position:relative; width:var(--nav); height:var(--nav);
+      display:flex; align-items:center; justify-content:center;
+      background:var(--nav-bg); color:var(--icon);
+      border:1px solid var(--nav-border); border-radius:13px; cursor:pointer; text-decoration:none;
+      transition:background .15s ease, color .15s ease, border-color .15s ease;
+    }
+    .nav-btn:hover{ color:var(--icon-hover); border-color:#3a4150; }
+    .nav-btn.active{ background:var(--accent-primary); border-color:var(--accent-primary); color:#fff; }
+    .nav-btn svg{ width:var(--glyph); height:var(--glyph); display:block; }
+    .logo-btn{ background:transparent; border:0; color:var(--icon-hover); }
+    .logo-btn:hover{ background:transparent; border:0; }
+    @keyframes bc-spin{ from{ transform:rotate(0deg); } to{ transform:rotate(360deg); } }
+    .logo-btn svg.spin{ animation:bc-spin .8s cubic-bezier(.34,.15,.2,1); transform-origin:50% 50%; }
+    .nav-sep{ width:32px; height:1px; background:var(--border); margin:4px 0; }
+    .nav-espacio{ flex:1; }
+
+    .nav-btn[data-tip]::after{
+      content:attr(data-tip); position:absolute; left:calc(100% + 9px); top:50%;
+      transform:translateY(-50%) translateX(-4px);
+      padding:5px 9px; background:#1f242e; color:#fff;
+      font-size:10px; font-weight:800; letter-spacing:.03em; text-transform:uppercase;
+      line-height:1; white-space:nowrap; border:1px solid var(--nav-border); border-radius:9px;
+      box-shadow:0 4px 14px rgba(0,0,0,.36); opacity:0; pointer-events:none;
+      transition:opacity .14s ease, transform .14s ease; z-index:60;
+    }
+    .nav-btn[data-tip]:hover::after{ opacity:1; transform:translateY(-50%) translateX(0); }
+
+    /* ---------- Lienzo ---------- */
+    .main{ flex:1; position:relative; display:flex; flex-direction:column; min-width:0; }
+
+    .topbar{
+      display:flex; align-items:center; gap:18px; padding:12px 16px;
+      border-bottom:1px solid var(--border); background:var(--sidebar);
+    }
+    .kpi{ display:flex; flex-direction:column; gap:2px; }
+    .kpi .n{ font-size:19px; font-weight:800; letter-spacing:-.01em; line-height:1; }
+    .kpi .l{ font-size:10px; font-weight:800; letter-spacing:.09em; text-transform:uppercase; color:var(--icon); }
+    .kpi.plata .n{ color:var(--ok); }
+    .kpi.dudosos .n{ color:var(--warn); }
+    .kpi-sep{ width:1px; align-self:stretch; background:var(--border); }
+    .topbar .crece{ flex:1; }
+    .estado-detector{
+      display:inline-flex; align-items:center; gap:7px; font-size:11px; font-weight:800;
+      letter-spacing:.04em; text-transform:uppercase; color:var(--icon);
+    }
+    .estado-detector .dot{ width:8px; height:8px; border-radius:50%; background:#3a414d; }
+    .estado-detector.vivo .dot{ background:var(--danger); animation:rec 1.4s infinite; }
+    .estado-detector.vivo{ color:#c2c7cf; }
+    @keyframes rec{
+      0%{ box-shadow:0 0 0 0 rgba(229,72,77,.55); }
+      70%{ box-shadow:0 0 0 6px rgba(229,72,77,0); }
+      100%{ box-shadow:0 0 0 0 rgba(229,72,77,0); }
+    }
+
+    /* ---------- Muro de billetes ---------- */
+    /* Es el FEED, no una vista recortada: estan TODOS los del dia y se llega a
+       cualquiera scrolleando. Antes el muro mostraba 24 y el contador de arriba
+       decia 72, que es la peor combinacion posible -- dos numeros distintos
+       para la misma cosa, en la misma pantalla. */
+    .muro-wrap{ flex:1; position:relative; min-height:0; }
+    .muro{
+      position:absolute; inset:0; overflow-y:auto; overflow-x:hidden;
+      display:grid; gap:8px; padding:12px; align-content:start;
+      /* Columnas por ancho disponible, sin calcularlas en javascript: el
+         navegador lo resuelve solo y sigue andando mientras se scrollea. */
+      grid-template-columns:repeat(auto-fill, minmax(210px, 1fr));
+      grid-auto-rows:118px;
+      scrollbar-width:thin; scrollbar-color:#2a2f3a transparent;
+    }
+    .muro::-webkit-scrollbar{ width:9px; }
+    .muro::-webkit-scrollbar-thumb{ background:#2a2f3a; border-radius:99px; }
+    .muro::-webkit-scrollbar-track{ background:transparent; }
+
+    .vacio{
+      position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+      color:#3a414d; font-size:17px; font-weight:800; letter-spacing:.2em; text-transform:uppercase;
+      text-align:center; padding:20px; pointer-events:none;
+    }
+    .vacio[hidden]{ display:none; }
+
+    .clip{
+      position:relative; min-width:0; background:#000;
+      border:1px solid var(--border); border-radius:10px; overflow:hidden; cursor:pointer;
+      transition:border-color .15s ease, transform .15s ease;
+      /* contain: el navegador sabe que lo de adentro no afecta al resto, asi que
+         con cientos de tiles no recalcula todo el layout en cada frame nuevo. */
+      contain:content;
+    }
+    .clip:hover{ border-color:#3a4150; transform:translateY(-2px); }
+    .clip img{ width:100%; height:100%; object-fit:cover; display:block; background:#0b0d11; }
+    .clip .sin-foto{
+      width:100%; height:100%; display:flex; align-items:center; justify-content:center;
+      background:#0b0d11; color:#3a414d; font-size:11px; font-weight:700; text-align:center; padding:8px;
+    }
+    /* el billete recien contado entra con un flash: se ve LLEGAR */
+    @keyframes clip-in{
+      0%{ opacity:0; transform:scale(.94); border-color:var(--accent-primary); }
+      60%{ opacity:1; transform:scale(1); border-color:var(--accent-primary); }
+      100%{ border-color:var(--border); }
+    }
+    .clip.nuevo{ animation:clip-in .55s cubic-bezier(.2,.7,.2,1); }
+
+    .clip-badge{
+      position:absolute; top:7px; left:7px; max-width:calc(100% - 14px);
+      display:flex; align-items:center; gap:6px;
+      background:rgba(0,0,0,.62); color:#fff; font-size:11px; font-weight:800;
+      letter-spacing:.02em; padding:4px 8px; border-radius:8px; white-space:nowrap;
+    }
+    .clip-hora{
+      position:absolute; right:7px; bottom:7px;
+      background:rgba(0,0,0,.62); color:#c2c7cf; font-size:10px; font-weight:700;
+      padding:3px 7px; border-radius:7px;
+    }
+    .punto{ width:7px; height:7px; border-radius:50%; flex:0 0 7px; }
+    .punto.ok{ background:var(--ok); }
+    .punto.doubtful{ background:var(--warn); }
+    .punto.unreadable{ background:var(--icon); }
+
+    /* pie del muro: cuantos se estan viendo y si quedan mas atras */
+    .mas{
+      grid-column:1 / -1; display:flex; align-items:center; justify-content:center;
+      color:#3a414d; font-size:11px; font-weight:800; letter-spacing:.08em;
+      text-transform:uppercase; padding:14px 0 4px;
+    }
+    .mas[hidden]{ display:none; }
+
+    /* ---------- Modal ---------- */
+    .modal-overlay{
+      position:fixed; inset:0; z-index:100; background:rgba(0,0,0,.55);
+      display:flex; align-items:center; justify-content:center; padding:20px;
+      animation:overlay-in .16s ease;
+    }
+    .modal-overlay[hidden]{ display:none; }
+    /* LOS CARETS DE BILLETE. Van pegados a los bordes de la pantalla y no
+       adentro del modal, para que no se confundan con los que pasan FRAMES,
+       que viven arriba del video. Dos ejes, dos lugares. */
+    .caret-billete{
+      position:absolute; top:50%; transform:translateY(-50%);
+      width:46px; height:88px; border:1px solid var(--nav-border);
+      border-radius:12px; background:rgba(20,23,29,.9); color:#e8eaed;
+      font-size:22px; cursor:pointer; display:flex; align-items:center;
+      justify-content:center; font-family:var(--font);
+      box-shadow:0 6px 20px rgba(0,0,0,.5);
+    }
+    .caret-billete:hover:not([disabled]){ background:var(--accent-primary); color:#fff; border-color:transparent; }
+    .caret-billete[disabled]{ opacity:.25; cursor:default; }
+    .caret-billete.izq{ left:16px; }
+    .caret-billete.der{ right:16px; }
+    @media (max-width:820px){
+      .caret-billete{ width:36px; height:64px; font-size:18px; }
+      .caret-billete.izq{ left:4px; } .caret-billete.der{ right:4px; }
+    }
+    @keyframes overlay-in{ from{ opacity:0; } to{ opacity:1; } }
+    .modal{
+      width:100%; max-width:560px; position:relative; overflow:hidden;
+      background:var(--modal-bg); border:1px solid var(--modal-border); border-radius:16px;
+      box-shadow:0 24px 70px rgba(0,0,0,.55);
+      animation:modal-in .2s cubic-bezier(.2,.7,.2,1);
+    }
+    @keyframes modal-in{ from{ opacity:0; transform:translateY(10px) scale(.98); } to{ opacity:1; transform:none; } }
+    .modal-header{
+      background:var(--modal-head); padding:15px 18px;
+      display:flex; align-items:center; justify-content:space-between;
+      border-bottom:1px solid var(--modal-border);
+    }
+    .modal-header h2{ margin:0; font-size:14px; font-weight:800; letter-spacing:.04em; text-transform:uppercase;
+      display:flex; align-items:center; gap:9px; }
+    .modal-x{
+      width:30px; height:30px; display:flex; align-items:center; justify-content:center;
+      background:transparent; border:0; color:var(--icon); cursor:pointer; font-size:22px; line-height:1;
+      transition:color .15s ease;
+    }
+    .modal-x:hover{ color:#fff; }
+    .modal-body{ padding:18px; }
+    .foto-grande{
+      width:100%; background:#000; border:1px solid var(--modal-border); border-radius:12px;
+      overflow:hidden; margin-bottom:16px; min-height:120px;
+      display:flex; align-items:center; justify-content:center;
+    }
+    .foto-grande img{ width:100%; display:block; max-height:46vh; object-fit:contain; }
+    /* `display:flex` le gana a [hidden], que vale `display:none` -- y sin esto
+       la foto seguia arriba de la pelicula, las dos a la vez. */
+    .foto-grande[hidden]{ display:none; }
+    /* EL SELECTOR DE CORRIDAS. Antes habia que borrar la base entre pruebas
+       para saber que billetes eran de cual; ahora conviven. */
+    /* EL SEPARADOR DE CORRIDA. Ocupa la fila entera del grid: media fila
+       vacia al costado se lee como "falta algo", no como "empieza otra cosa". */
+    /* LA LINEA CRUZA TODO. Un corte de punta a punta se lee como "acá termina
+       una corrida y empieza otra" sin que haya que leer nada; con la linea
+       corta a un costado, el corte lo tenia que deducir el que mira. */
+    .sep{
+      grid-column:1 / -1; display:flex; align-items:center; gap:10px;
+      padding:14px 2px 4px; flex-wrap:wrap;
+      border-top:1px solid var(--modal-border);
+    }
+    /* El primero no separa nada de nada: no hay corrida arriba suyo. */
+    .sep.primero{ border-top:0; padding-top:4px; }
+    .sep .n{
+      font-size:12px; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
+      color:#e8eaed; background:var(--input-bg); border:1px solid var(--nav-border);
+      border-radius:999px; padding:5px 11px; white-space:nowrap;
+    }
+    .sep .tot{ font-size:12px; color:var(--icon); white-space:nowrap; }
+    .sep .tot b{ color:#e8eaed; font-weight:700; }
+    .sep .cfg{
+      font-size:11px; color:var(--icon); font-family:ui-monospace, Menlo, monospace;
+      overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 1 120px;
+      min-width:0;
+    }
+
+    .corridas{ display:flex; align-items:center; gap:8px; }
+    .corridas select{
+      background:var(--input-bg); color:#e8eaed; border:1px solid var(--nav-border);
+      border-radius:9px; padding:7px 10px; font-family:var(--font); font-size:13px;
+      max-width:340px;
+    }
+    .corridas .conf{
+      font-size:11.5px; color:var(--icon); font-family:ui-monospace, Menlo, monospace;
+      max-width:520px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    }
+    .foto-grande .sin-foto{ color:#3a414d; font-size:12.5px; font-weight:700; padding:34px 16px; text-align:center; line-height:1.6; }
+    /* LA FICHA, RESUMIDA. Ocho cuadraditos ocupaban media pantalla para decir
+       lo que entra en dos renglones -- y lo que hay que mirar es el video. */
+    .resumen{ display:flex; flex-wrap:wrap; gap:7px; align-items:center; }
+    .pill{
+      font-size:12px; padding:4px 10px; border-radius:999px; background:var(--input-bg);
+      border:1px solid var(--modal-border); color:#9aa3b2; white-space:nowrap;
+    }
+    .pill b{ color:#e8eaed; font-weight:700; }
+    .pill.alerta{ border-color:rgba(245,165,36,.45); color:var(--warn); }
+    .pill.alerta b{ color:var(--warn); }
+    .porque{
+      margin:12px 0 0; font-size:12.5px; line-height:1.6; color:#aab1bd;
+    }
+    .porque b{ color:#e8eaed; }
+    .porque[hidden]{ display:none; }
+    .datos{ display:grid; grid-template-columns:repeat(auto-fit, minmax(128px, 1fr)); gap:12px; }
+    .dato{ background:var(--input-bg); border:1px solid var(--modal-border); border-radius:10px; padding:10px 12px; }
+    .dato .l{ color:var(--icon); font-size:10px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
+    .dato .v{ color:#e8eaed; font-size:15px; font-weight:700; margin-top:3px; word-break:break-word; }
+    .dato.alerta{ border-color:rgba(245,165,36,.45); }
+    .dato.alerta .v{ color:var(--warn); }
+    .nota{
+      margin:14px 0 0; padding:11px 13px; border-radius:10px; line-height:1.55;
+      background:rgba(245,165,36,.09); border:1px solid rgba(245,165,36,.3);
+      color:#e3cfa6; font-size:12.5px;
+    }
+    .nota[hidden]{ display:none; }
+    .modal-footer{
+      display:flex; justify-content:space-between; align-items:center; gap:10px;
+      padding:13px 18px; border-top:1px solid var(--modal-border); background:var(--modal-head);
+    }
+    .modal-nav{ display:flex; gap:8px; }
+    .btn{ border:0; border-radius:9px; padding:9px 16px; font-size:13.5px; font-weight:700; cursor:pointer; font-family:var(--font); }
+    .btn-ghost{ background:transparent; border:1px solid var(--nav-border); color:#c2c7cf; }
+    .btn-ghost:hover{ color:#fff; border-color:#3a4150; }
+    .btn-ghost[disabled]{ opacity:.4; cursor:default; }
+    .btn-primary{ background:var(--accent-primary); color:#fff; }
+    .btn-primary:hover{ filter:brightness(1.07); }
+
+    .aviso{
+      position:fixed; left:50%; bottom:22px; transform:translateX(-50%) translateY(14px);
+      background:#1f242e; border:1px solid var(--nav-border); color:#e8eaed;
+      padding:10px 16px; border-radius:11px; font-size:12.5px; font-weight:600;
+      box-shadow:0 10px 34px rgba(0,0,0,.5); opacity:0; pointer-events:none;
+      transition:opacity .2s ease, transform .2s ease; z-index:120; max-width:80vw;
+    }
+    .aviso.ver{ opacity:1; transform:translateX(-50%) translateY(0); }
+  </style>
+<link rel="stylesheet" href="/static/pelicula.css">
+</head>
+<body>
+  <nav class="sidebar">
+    <a class="nav-btn logo-btn" id="brand" href="#" aria-label="BillCount">
+      {% include "_logo.svg" %}
+    </a>
+    <div class="nav-sep"></div>
+    <a class="nav-btn active" href="/" data-tip="Billetes">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="6" width="20" height="12" rx="2.5"/><circle cx="12" cy="12" r="3" fill="#3b6ef5"/></svg>
+    </a>
+    <div class="nav-espacio"></div>
+    <a class="nav-btn" href="/logout" data-tip="Salir">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
+      </svg>
+    </a>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="kpi"><div class="n" id="kpi-billetes">—</div><div class="l">Billetes hoy</div></div>
+      <div class="kpi-sep"></div>
+      <div class="kpi plata"><div class="n" id="kpi-total">—</div><div class="l">Total contado</div></div>
+      <div class="kpi-sep"></div>
+      <div class="kpi dudosos"><div class="n" id="kpi-dudosos">—</div><div class="l">Para revisar</div></div>
+      <div class="crece"></div>
+      <div class="corridas">
+        <select id="corrida" title="Cada corrida del detector es un arqueo aparte"></select>
+        <span class="conf" id="corrida-conf"></span>
+      </div>
+      <div class="estado-detector" id="estado-detector"><span class="dot"></span><span id="estado-texto">Sin datos</span></div>
+    </header>
+
+    <div class="muro-wrap">
+      <div class="muro" id="muro"><div class="mas" id="mas" hidden></div></div>
+      <div class="vacio" id="vacio">Todavía no se contó ningún billete</div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="modal" hidden>
+    <button class="caret-billete izq" id="m-caret-prev"
+            title="Billete anterior  ·  tecla [" aria-label="Billete anterior">&#10094;</button>
+    <button class="caret-billete der" id="m-caret-next"
+            title="Billete siguiente  ·  tecla ]" aria-label="Billete siguiente">&#10095;</button>
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Billete">
+      <div class="modal-header">
+        <h2><span class="punto" id="m-punto"></span><span id="m-titulo">Billete</span></h2>
+        <button class="modal-x" id="m-cerrar" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="pelicula" id="m-pelicula">
+          <div class="lienzo" id="lienzo">
+            <p class="vacio" id="vacio">Cargando…</p>
+            <img id="foto" alt="" hidden>
+            <canvas id="capa"></canvas>
+            <button class="caret izq" id="anterior" disabled aria-label="Frame anterior">&#10094;</button>
+            <button class="caret der" id="siguiente" disabled aria-label="Frame siguiente">&#10095;</button>
+            <button class="porque-btn" id="btn-porque" disabled>¿Por qué se contó?</button>
+            <div class="scrub">
+              <button id="play" disabled aria-label="Reproducir">&#9654;</button>
+              <input type="range" id="barra" min="0" max="0" value="0" disabled aria-label="Frame">
+              <span class="contador" id="contador">–</span>
+            </div>
+          </div>
+          <div class="tiempo" id="tiempo" title="Qué denominación eligió en cada frame"></div>
+          <div class="tiras" id="tiras"></div>
+          <div class="capas">
+            <label><input type="checkbox" id="c-det" checked> Detecciones</label>
+            <label><input type="checkbox" id="c-manos" checked> Manos</label>
+            <label><input type="checkbox" id="c-zona" checked> Zona</label>
+            <label><input type="checkbox" id="c-gesto" checked> Gesto</label>
+            <label><input type="checkbox" id="c-txt" checked> Etiquetas</label>
+          </div>
+        </div>
+        <div class="resumen" id="m-resumen"></div>
+        <p class="porque" id="m-porque" hidden></p>
+        <p class="nota" id="m-nota" hidden></p>
+      </div>
+      <div class="modal-footer">
+        <span class="estado-detector" id="m-id"></span>
+        <div class="modal-nav">
+          <button class="btn btn-ghost" id="m-prev" title="Billete anterior  ·  tecla [">← Anterior</button>
+          <button class="btn btn-ghost" id="m-next" title="Billete siguiente  ·  tecla ]">Siguiente →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-info" hidden>
+    <div class="info-caja" role="dialog" aria-modal="true" aria-labelledby="info-titulo">
+      <div class="info-cab">
+        <h2 id="info-titulo">Por qué se contó</h2>
+        <button id="cerrar-info" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="info-cuerpo">
+        <div class="caja"><p class="porque" id="porque">–</p></div>
+        <div class="caja">
+          <h3>Qué ve en este frame</h3>
+          <p class="leyenda">d = distancia a los dedos, en radios de mano · a = superficie · c = confianza</p>
+          <ul class="dets" id="dets"><li>–</li></ul>
+        </div>
+        <div class="caja">
+          <h3>Qué votó cada frame</h3>
+          <ul class="votos" id="votos"><li>–</li></ul>
+        </div>
+        <div class="caja">
+          <h3>Las manos</h3>
+          <dl id="detalle-manos"><dt>–</dt><dd>–</dd></dl>
+        </div>
+        <div class="caja">
+          <h3>El billete</h3>
+          <dl id="detalle-billete"><dt>–</dt><dd>–</dd></dl>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="aviso" id="aviso"></div>
+  <script src="/static/pelicula.js"></script>
+
+<script>
+// =====================================================================
+//  El muro es el FEED: estan todos los billetes del dia, del mas nuevo al
+//  mas viejo, y se llega a cualquiera scrolleando.
+//
+//  Dos reglas de las que depende que esto siga andando con mil billetes:
+//
+//  1. NUNCA se redibuja el muro entero. Los que llegan se INSERTAN adelante
+//     y los viejos se agregan atras. Rehacer el innerHTML en cada refresco
+//     descarta y vuelve a pedir todas las imagenes, corta la animacion del
+//     que acaba de llegar y tira el scroll al principio.
+//  2. Solo se pide lo que falta: lo nuevo por `desde`, lo viejo por `hasta`.
+// =====================================================================
+var PAGINA = 60;          // cuantos se piden por vez
+var TECHO_DOM = 600;      // tiles en pantalla; mas atras se vuelve a pedir
+var REFRESCO = 2000;
+
+var billetes = [];        // del mas nuevo al mas viejo, igual que el DOM
+var idNuevo = 0;          // el mas nuevo que ya tenemos
+var idViejo = 0;          // el mas viejo que ya tenemos
+var abierto = null;       // indice del billete abierto en el modal
+var pidiendo = false;     // hay un pedido de "mas viejos" en curso
+var hayMas = true;        // queda algo hacia atras
+
+var muro = document.getElementById('muro');
+var vacio = document.getElementById('vacio');
+var pieMas = document.getElementById('mas');
+var modal = document.getElementById('modal');
+
+// ---- logo que gira, igual que en Inteliax -------------------------------
+var brand = document.getElementById('brand'), brandSvg = brand.querySelector('svg');
+brand.addEventListener('click', function(e){
+  e.preventDefault();
+  brandSvg.classList.remove('spin'); void brandSvg.offsetWidth; brandSvg.classList.add('spin');
+});
+brandSvg.addEventListener('animationend', function(){ brandSvg.classList.remove('spin'); });
+
+// ---- utilidades ---------------------------------------------------------
+function pesos(n){
+  if(n === null || n === undefined) return '—';
+  return '$' + Number(n).toLocaleString('es-AR', {minimumFractionDigits:0, maximumFractionDigits:0});
+}
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+var avisoEl = document.getElementById('aviso'), avisoT = null;
+function avisar(texto){
+  avisoEl.textContent = texto; avisoEl.classList.add('ver');
+  clearTimeout(avisoT); avisoT = setTimeout(function(){ avisoEl.classList.remove('ver'); }, 4200);
+}
+
+// ---- una tile -----------------------------------------------------------
+function tile(b, nuevo){
+  var el = document.createElement('div');
+  el.className = 'clip' + (nuevo ? ' nuevo' : '');
+  el.dataset.id = b.id;
+  el.innerHTML =
+    (b.foto
+      ? '<img loading="lazy" decoding="async" alt="' + esc(b.denominacion) +
+        '" src="/snapshots/' + encodeURI(b.foto) + '">'
+      : '<div class="sin-foto">sin foto</div>') +
+    '<div class="clip-badge"><span class="punto ' + esc(b.estado) + '"></span>' +
+      esc(b.denominacion) + '</div>' +
+    '<div class="clip-hora">' + esc(b.hora) + '</div>';
+  return el;
+}
+
+// ---- separadores por corrida -------------------------------------------
+// Se recalculan enteros despues de cada cambio en vez de insertarlos junto con
+// cada tile: los billetes entran por arriba (los nuevos) y por abajo (los
+// viejos), y mantener los separadores en su lugar frente a las dos puntas es
+// mucho mas facil de romper que barrer una lista de doscientos elementos.
+function separadores(){
+  muro.querySelectorAll('.sep').forEach(function(el){ el.remove(); });
+  // `undefined` y no `null`: SIN CORRIDA es un grupo como cualquier otro. Con
+  // null como valor inicial, los billetes viejos --los que se guardaron sin
+  // sesión por el bug del orden de las migraciones-- no abrían grupo propio y
+  // quedaban amontonados abajo del encabezado de la corrida anterior, que es
+  // justo la confusión que estos separadores existen para evitar.
+  var anterior;
+  var primero = true;
+  billetes.forEach(function(b){
+    var c = (b.corrida == null) ? null : b.corrida;
+    if(anterior !== undefined && c === anterior) return;
+    var tile = muro.querySelector('.clip[data-id="' + b.id + '"]');
+    if(!tile) return;            // sin avanzar: el separador va con su billete
+    anterior = c;
+    var sep = separador(c);
+    if(primero){ sep.classList.add('primero'); primero = false; }
+    muro.insertBefore(sep, tile);
+  });
+}
+
+function separador(id){
+  var el = document.createElement('div');
+  el.className = 'sep';
+  if(id == null){
+    // Los de antes del arreglo: se contaron con la sesión caída y no se puede
+    // saber de qué corrida son. Se dice, en vez de dejarlos colgando del
+    // encabezado de arriba como si fueran de esa.
+    el.innerHTML = '<span class="n">Sin corrida</span>' +
+      '<span class="cfg">billetes guardados sin sesión: no se sabe de qué ' +
+      'corrida son ni con qué parámetros se contaron</span>';
+    return el;
+  }
+  var c = corridasCache.filter(function(x){ return x.id === id; })[0];
+  var partes = ['<span class="n">Corrida #' + id + '</span>'];
+  if(c){
+    partes.push('<span class="tot"><b>' + c.billetes + '</b> billetes · <b>' +
+                pesos(c.importe) + '</b> · ' + esc(c.hora) + '</span>');
+  }
+  // La config va SIEMPRE, aunque no haya: "sin config guardada" explica por que
+  // esta corrida no se puede comparar con otra. Un hueco no explica nada.
+  partes.push('<span class="cfg">' + esc(resumenConfig(c && c.config)) + '</span>');
+  el.innerHTML = partes.join('');
+  return el;
+}
+
+// CON QUE corrio, en una linea. Es la mitad que hace comparable una corrida con
+// otra: los numeros estaban en la base y los parametros en un .env ya pisado.
+function resumenConfig(cf){
+  if(!cf) return 'sin config guardada';
+  var partes = [];
+  ['modo','conf','voto_minimo','ventana_previa','ventana_post','ventana',
+   'min_frames','close_after','sostiene','imgsz','zonas','modelo'].forEach(function(k){
+    if(cf[k] !== undefined && cf[k] !== null && cf[k] !== '') partes.push(k + '=' + cf[k]);
+  });
+  return partes.join('  ');
+}
+
+function actualizarPie(){
+  vacio.hidden = billetes.length > 0;
+  if(!billetes.length){ pieMas.hidden = true; return; }
+  pieMas.hidden = false;
+  pieMas.textContent = hayMas
+    ? ('mostrando ' + billetes.length + ' · seguí bajando para ver más')
+    : ('esos son todos · ' + billetes.length + ' billetes');
+}
+
+// ---- llegan billetes nuevos (se INSERTAN adelante) ----------------------
+function agregarNuevos(llegaron){
+  if(!llegaron.length) return;
+  var marcar = idNuevo > 0;   // al abrir la pagina TODO es nuevo: seria un parpadeo general
+  var frag = document.createDocumentFragment();
+  // llegan del mas nuevo al mas viejo; se insertan al reves para que el mas
+  // nuevo quede primero
+  for(var i = llegaron.length - 1; i >= 0; i--) frag.insertBefore(tile(llegaron[i], marcar), frag.firstChild);
+  muro.insertBefore(frag, muro.firstChild);
+  billetes = llegaron.concat(billetes);
+  idNuevo = Math.max(idNuevo, llegaron[0].id);
+  if(!idViejo) idViejo = llegaron[llegaron.length - 1].id;
+  podar();
+  separadores();
+  actualizarPie();
+  abrirPedido();
+}
+
+// ---- se piden los mas viejos (se agregan atras) -------------------------
+function agregarViejos(llegaron){
+  if(!llegaron.length){ hayMas = false; actualizarPie(); return; }
+  var frag = document.createDocumentFragment();
+  llegaron.forEach(function(b){ frag.appendChild(tile(b, false)); });
+  muro.insertBefore(frag, pieMas);
+  billetes = billetes.concat(llegaron);
+  idViejo = llegaron[llegaron.length - 1].id;
+  if(llegaron.length < PAGINA) hayMas = false;
+  separadores();
+  actualizarPie();
+  abrirPedido();
+}
+
+function podar(){
+  // Con el muro abierto todo el dia, el DOM crece sin techo. Los de mas atras
+  // se sueltan; si alguien vuelve a bajar, se piden de nuevo.
+  while(billetes.length > TECHO_DOM){
+    billetes.pop();
+    if(muro.children.length > 1) muro.removeChild(muro.children[muro.children.length - 2]);
+    hayMas = true;
+  }
+  if(billetes.length) idViejo = billetes[billetes.length - 1].id;
+}
+
+// ---- modal --------------------------------------------------------------
+function abrir(i){
+  if(i < 0 || i >= billetes.length) return;
+  abierto = i;
+  var b = billetes[i];
+
+  document.getElementById('m-punto').className = 'punto ' + b.estado;
+  document.getElementById('m-titulo').textContent = b.denominacion;
+  document.getElementById('m-id').textContent = '#' + b.id;
+  // UN SOLO MODAL. Antes se abria una vista con la foto y habia que pedir la
+  // revision frame por frame desde ahi: un paso de mas para llegar a lo unico
+  // que contesta "¿por que conto ESTE billete?", que es la pregunta por la que
+  // uno hace click. El visor muestra la foto sola cuando no hay pelicula, asi
+  // que la vista intermedia no agregaba nada que el visor no haga.
+  // LA MINIATURA PRIMERO. Ya está en memoria --es la misma que se acaba de
+  // clickear en el muro-- así que el modal abre con algo que mirar en el mismo
+  // instante, y la película la reemplaza cuando llega. Abrir en negro y esperar
+  // la respuesta hace que el click se sienta roto.
+  var img = document.getElementById('foto'), cartel = document.getElementById('vacio');
+  if(b.foto){
+    img.src = '/snapshots/' + encodeURI(b.foto);
+    img.hidden = false; cartel.hidden = true;
+  } else {
+    img.hidden = true; cartel.hidden = false; cartel.textContent = 'Sin foto.';
+  }
+  pedirPelicula();
+
+  // RESUMIDO. El importe ya esta en el titulo; lo demas entra en dos
+  // renglones de pastillas. Ocho cuadraditos ocupaban media pantalla para
+  // decir esto mismo, y lo que hay que mirar es el video.
+  var votoBajo = (b.voto !== null && b.voto < 70);
+  var pills = [
+    ['', b.hora || '—'],
+    ['zona ', b.zona || 'todo el cuadro'],
+    ['', (b.frames == null ? '—' : b.frames) + ' frames'],
+    ['conf ', b.conf == null ? '—' : b.conf + '%'],
+    ['voto ', b.voto == null ? '—' : b.voto + '%', votoBajo],
+    ['serie ', b.serie || 'no se lee'],
+    ['', b.estado_label || b.estado || '—']
+  ];
+  document.getElementById('m-resumen').innerHTML = pills.map(function(d){
+    return '<span class="pill' + (d[2] ? ' alerta' : '') + '">' +
+             esc(d[0]) + '<b>' + esc(d[1]) + '</b></span>';
+  }).join('');
+
+  var nota = document.getElementById('m-nota');
+  if(votoBajo){
+    nota.hidden = false;
+    nota.innerHTML = 'El modelo <b>no dijo siempre lo mismo</b> sobre este billete: ' +
+      'la denominación ganadora se llevó el ' + b.voto + '% de los frames. ' +
+      'Vale la pena mirar la foto y confirmar que sea un ' + esc(b.denominacion) + '.';
+  } else { nota.hidden = true; }
+
+  // Hacia atras es hacia el billete MAS VIEJO, que en la lista esta mas
+  // adelante: el muro va del mas nuevo al mas viejo.
+  var noHayViejo = (i >= billetes.length - 1), noHayNuevo = (i <= 0);
+  document.getElementById('m-prev').disabled = noHayViejo;
+  document.getElementById('m-next').disabled = noHayNuevo;
+  document.getElementById('m-caret-prev').disabled = noHayViejo;
+  document.getElementById('m-caret-next').disabled = noHayNuevo;
+  modal.hidden = false;
+}
+// ---- pelicula -----------------------------------------------------------
+// El visor vive en /static/pelicula.js, que es el MISMO que usaba la pagina de
+// antes. Aca solo esta el pegamento: pedir el billete y montarlo. Cuando este
+// codigo estuvo copiado en dos pantallas, las dos dibujaron lo mismo de manera
+// distinta y hubo que arreglar cada cosa dos veces.
+function pedirPelicula(){
+  var b = billetes[abierto];
+  if(!b || !window.Pelicula){ avisar('El visor no cargó. Recargá la página.'); return; }
+  window.Pelicula.info(false);
+  fetch('/api/billete/' + b.id, {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if(j && j.error){ avisar(j.error); return; }
+      // Si mientras llegaba la respuesta se cambio de billete, se descarta:
+      // pisar la pelicula del billete que se esta mirando con la del anterior
+      // es peor que no mostrar nada.
+      if(abierto === null || !billetes[abierto] || billetes[abierto].id !== b.id) return;
+      window.Pelicula.montar(j);
+    })
+    .catch(function(){ avisar('No pude cargar la película de este billete.'); });
+}
+
+function cerrar(){
+  modal.hidden = true;
+  abierto = null;
+  if(window.Pelicula) window.Pelicula.info(false);
+}
+
+document.getElementById('m-cerrar').addEventListener('click', cerrar);
+modal.addEventListener('click', function(e){ if(e.target === modal) cerrar(); });
+document.getElementById('m-prev').addEventListener('click', function(){ abrir(abierto + 1); });
+document.getElementById('m-caret-prev').addEventListener('click', function(e){
+  e.stopPropagation(); abrir(abierto + 1);
+});
+document.getElementById('m-caret-next').addEventListener('click', function(e){
+  // stopPropagation: el click en el fondo del overlay cierra el modal, y estos
+  // botones estan ADENTRO del fondo.
+  e.stopPropagation(); abrir(abierto - 1);
+});
+document.getElementById('m-next').addEventListener('click', function(){ abrir(abierto - 1); });
+document.addEventListener('keydown', function(e){
+  if(modal.hidden) return;
+  // Esc cierra de a un nivel: primero la explicacion, despues el billete.
+  if(e.key === 'Escape'){
+    if(window.Pelicula && window.Pelicula.infoAbierta()){ window.Pelicula.info(false); }
+    else cerrar();
+  }
+  // Dos ejes, dos teclas: las flechas pasan FRAMES del billete abierto, los
+  // corchetes pasan de BILLETE. Antes las flechas hacian una cosa u otra segun
+  // que se estuviera mirando, y eso es justo lo que no se puede recordar.
+  if(e.key === 'ArrowLeft'){ window.Pelicula.paso(-1); e.preventDefault(); }
+  if(e.key === 'ArrowRight'){ window.Pelicula.paso(1); e.preventDefault(); }
+  if(e.key === '['){ abrir(abierto + 1); }
+  if(e.key === ']'){ abrir(abierto - 1); }
+  if(e.key === ' '){ window.Pelicula.play(); e.preventDefault(); }
+});
+
+// UN solo listener para todo el muro: con cientos de tiles, atarle uno a cada
+// una es tiempo y memoria por nada.
+// /billete/<id> redirige aca con ?billete=<id>. Se abre en cuanto el muro
+// tiene ese billete cargado; si no lo tiene --es viejo y quedo fuera de la
+// ventana-- se dice, en vez de no pasar nada.
+var pedido = (location.search.match(/[?&]billete=(\d+)/) || [])[1];
+function abrirPedido(){
+  if(!pedido) return;
+  for(var i = 0; i < billetes.length; i++){
+    if(billetes[i].id === parseInt(pedido, 10)){ pedido = null; abrir(i); return; }
+  }
+}
+
+muro.addEventListener('click', function(e){
+  var el = e.target.closest('.clip');
+  if(!el) return;
+  var id = parseInt(el.dataset.id, 10);
+  for(var i = 0; i < billetes.length; i++){ if(billetes[i].id === id){ abrir(i); return; } }
+});
+
+// ---- datos --------------------------------------------------------------
+// ---- corridas -----------------------------------------------------------
+// Cada corrida del detector es un arqueo aparte y se puede mirar sola. Antes la
+// unica forma de saber que billetes eran de que prueba era borrar la base entre
+// una y otra -- y con la base borrada no se podia comparar nada.
+var corrida = 0;          // 0 = todas
+var corridasCache = [];
+
+function traerCorridas(){
+  return fetch('/api/corridas', {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if(!j || !j.corridas) return;
+      corridasCache = j.corridas;
+      // Los separadores muestran los totales y la config de cada corrida: si
+      // llegan despues que los billetes, hay que volver a escribirlos.
+      separadores();
+      var sel = document.getElementById('corrida');
+      var antes = sel.value;
+      sel.innerHTML = '<option value="0">Todas las corridas</option>' +
+        j.corridas.map(function(c){
+          return '<option value="' + c.id + '">#' + c.id + ' · ' + esc(c.hora) +
+                 ' · ' + c.billetes + ' billetes · ' + pesos(c.importe) + '</option>';
+        }).join('');
+      sel.value = antes || '0';
+      if(sel.value !== String(corrida)) sel.value = String(corrida);
+      verConfig();
+    })
+    .catch(function(){
+      // NO se traga el error. La primera version lo hacia y el sintoma era el
+      // selector vacio y los separadores sin datos: dos cosas que NO se ven,
+      // que es peor que un cartel. Atras habia un 500 por una columna que
+      // faltaba, y en la pantalla no aparecia nada.
+      avisar('No pude leer las corridas. Mirá data/log/web.log.');
+    });
+}
+
+// CON QUE corrio. Es la mitad que faltaba para poder comparar: los numeros
+// estaban en la base y los parametros en un .env que ya se piso.
+function verConfig(){
+  var el = document.getElementById('corrida-conf');
+  if(!corrida){ el.textContent = ''; return; }
+  var c = corridasCache.filter(function(x){ return x.id === corrida; })[0];
+  var txt = resumenConfig(c && c.config);
+  el.textContent = txt;
+  el.title = txt.split('  ').join('\n');
+}
+
+document.getElementById('corrida').addEventListener('change', function(){
+  corrida = parseInt(this.value, 10) || 0;
+  verConfig();
+  // Se vacia y se vuelve a pedir: mezclar billetes de dos corridas en el mismo
+  // muro es exactamente lo que se quiere evitar.
+  billetes = []; idNuevo = 0; idViejo = 0; hayMas = true;
+  muro.querySelectorAll('.clip').forEach(function(el){ el.remove(); });
+  traerNuevos();
+});
+
+function pedir(params){
+  if(corrida) params += '&sesion=' + corrida;
+  return fetch('/api/billetes?' + params, {headers:{'Accept':'application/json'}})
+    .then(function(r){
+      if(r.status === 401){ window.location = '/login'; throw new Error('sin sesion'); }
+      return r.json();
+    });
+}
+
+function traerNuevos(){
+  return pedir('desde=' + idNuevo + '&limite=' + PAGINA)
+    .then(function(d){
+      if(d.error){ avisar(d.error); return; }
+      agregarNuevos(d.billetes || []);
+    })
+    .catch(function(e){ if(String(e.message) !== 'sin sesion') avisar('no pude leer los billetes'); });
+}
+
+function traerViejos(){
+  if(pidiendo || !hayMas || !idViejo) return Promise.resolve();
+  pidiendo = true;
+  return pedir('hasta=' + idViejo + '&limite=' + PAGINA)
+    .then(function(d){ if(!d.error) agregarViejos(d.billetes || []); })
+    .catch(function(){})
+    .then(function(){ pidiendo = false; });
+}
+
+// Scroll infinito: cuando falta menos de una pantalla para el fondo, se piden
+// los siguientes. Con requestAnimationFrame para no consultar el layout en
+// cada uno de los cientos de eventos de scroll.
+var pendiente = false;
+muro.addEventListener('scroll', function(){
+  if(pendiente) return;
+  pendiente = true;
+  requestAnimationFrame(function(){
+    pendiente = false;
+    if(muro.scrollTop + muro.clientHeight > muro.scrollHeight - muro.clientHeight) traerViejos();
+  });
+});
+
+function traerResumen(){
+  return fetch('/api/resumen', {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.status === 401 ? null : r.json(); })
+    .then(function(d){
+      if(!d || d.error) return;
+      document.getElementById('kpi-billetes').textContent = d.billetes;
+      document.getElementById('kpi-total').textContent = pesos(d.total);
+      document.getElementById('kpi-dudosos').textContent = d.dudosos;
+    })
+    .catch(function(){});
+}
+
+function traerEstado(){
+  return fetch('/api/status', {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.status === 401 ? null : r.json(); })
+    .then(function(d){
+      var el = document.getElementById('estado-detector');
+      var tx = document.getElementById('estado-texto');
+      if(d && d.live){ el.classList.add('vivo'); tx.textContent = 'Contando · ' + (d.fps || 0) + ' fps'; }
+      else { el.classList.remove('vivo'); tx.textContent = 'Detector detenido'; }
+    })
+    .catch(function(){});
+}
+
+function ciclo(){
+  // Con la pestaña de fondo el navegador igual dispara el timer: pedir cada dos
+  // segundos algo que nadie mira es gasto puro, del lado del server tambien.
+  if(document.hidden) return;
+  traerNuevos(); traerResumen(); traerEstado();
+}
+traerNuevos().then(function(){
+  // Si la primera pantalla no llena el muro, hay lugar para mas: se piden de
+  // una en vez de esperar un scroll que no va a pasar.
+  if(muro.scrollHeight <= muro.clientHeight + 40) traerViejos();
+});
+traerResumen(); traerEstado(); traerCorridas();
+setInterval(ciclo, REFRESCO);
+// Las corridas cambian mucho menos seguido que los billetes.
+setInterval(traerCorridas, REFRESCO * 10);
+document.addEventListener('visibilitychange', function(){ if(!document.hidden) ciclo(); });
+</script>
+</body>
+</html>

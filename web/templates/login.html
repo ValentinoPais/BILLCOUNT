@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BILLCOUNT — Login</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='78' x='50' text-anchor='middle' font-size='86' font-family='sans-serif' font-weight='bold' fill='%233b6ef5'%3E%24%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root{
+      --font:"Plus Jakarta Sans", system-ui, "Segoe UI", Arial, sans-serif;
+      --bg:#0e0f13; --accent-primary:#3b6ef5; --icon:#6b7280; --icon-hover:#fff;
+      --sidebar:#161920; --border:#232833; --modal-border:#2a2f3a; --input-bg:#12151b; --danger:#e5484d;
+    }
+    *{ box-sizing:border-box; }
+    html,body{ height:100%; margin:0; }
+    body{ background:var(--bg); color:var(--icon-hover); font-family:var(--font); overflow:hidden; }
+
+    /* logo: FIJO, en el mismo lugar que en la app -> al entrar parece que ni se mueve */
+    .logo-fixed{ position:fixed; top:24px; left:19px; z-index:100; color:var(--icon-hover); text-decoration:none; line-height:0; }
+    .logo-fixed svg{ width:34px; height:34px; display:block; transform-origin:50% 50%; }
+    @keyframes bc-spin{ from{ transform:rotate(0deg); } to{ transform:rotate(360deg); } }
+    .logo-fixed svg.spin{ animation:bc-spin .8s cubic-bezier(.34,.15,.2,1); }
+
+    .screen{ position:fixed; inset:0; }
+    /* el login sube como una persiana y deja ver la app de abajo */
+    .screen-login{ z-index:20; background:var(--bg); display:flex; align-items:center; justify-content:center;
+      padding:20px; transition:transform .8s cubic-bezier(.6,0,.25,1); }
+    .screen-app{ z-index:10; display:flex; pointer-events:none; }
+    body.go .screen-login{ transform:translateY(-100%); }
+
+    .auth-box{ width:100%; max-width:380px; }
+    .auth-title{ margin:0 0 24px; text-align:center; font-size:27px; font-weight:800; letter-spacing:-.01em; }
+
+    .ff{ position:relative; margin-bottom:12px; }
+    .ff input{
+      width:100%; box-sizing:border-box; height:56px; padding:20px 13px 6px;
+      background:var(--input-bg); border:1px solid var(--modal-border); border-radius:10px;
+      color:#e8eaed; font-size:14px; font-family:var(--font); transition:border-color .15s ease;
+    }
+    .ff input:focus{ outline:none; border-color:var(--accent-primary); }
+    .ff label{
+      position:absolute; left:14px; top:50%; transform:translateY(-50%);
+      color:#7a828e; font-size:14px; pointer-events:none;
+      transition:top .14s ease, font-size .14s ease, color .14s ease, transform .14s ease;
+    }
+    .ff input:focus + label, .ff input:not(:placeholder-shown) + label{ top:9px; transform:none; font-size:11px; color:#8b93a0; }
+    .ff input:focus + label{ color:var(--accent-primary); }
+
+    .ff-pw input{ padding-right:44px; }
+    .pw-toggle{
+      position:absolute; right:6px; top:50%; transform:translateY(-50%);
+      width:34px; height:38px; display:flex; align-items:center; justify-content:center;
+      background:transparent; border:0; color:var(--icon); cursor:pointer; border-radius:8px;
+      transition:color .15s ease, background .15s ease;
+    }
+    .pw-toggle:hover{ color:#fff; background:rgba(255,255,255,.06); }
+    .pw-toggle svg{ width:18px; height:18px; display:block; }
+
+    .row{ display:flex; align-items:center; justify-content:space-between; margin-top:14px; }
+    .remember{ display:inline-flex; align-items:center; gap:9px; cursor:pointer; user-select:none; color:#c2c7cf; font-size:13px; font-weight:600; }
+    .remember input{ position:absolute; opacity:0; width:0; height:0; }
+    .remember .box{
+      width:18px; height:18px; border-radius:5px; border:1.5px solid var(--modal-border);
+      background:var(--input-bg); display:inline-flex; align-items:center; justify-content:center;
+      transition:background .15s ease, border-color .15s ease;
+    }
+    .remember .box svg{ width:12px; height:12px; opacity:0; transition:opacity .12s ease; }
+    .remember input:checked + .box{ background:var(--accent-primary); border-color:var(--accent-primary); }
+    .remember input:checked + .box svg{ opacity:1; }
+
+    .btn{ position:relative; overflow:hidden; display:inline-flex; align-items:center; justify-content:center;
+      border:0; border-radius:10px; padding:11px 30px; font-size:14px; font-weight:700; cursor:pointer; font-family:var(--font); }
+    .btn-primary{ background:var(--accent-primary); color:#fff; transition:filter .15s ease; }
+    .btn-primary:hover{ filter:brightness(1.07); }
+    .btn[disabled]{ cursor:default; }
+    .btn-txt{ transition:transform .3s cubic-bezier(.6,0,.25,1), opacity .22s ease; }
+    .btn.loading .btn-txt{ transform:translateY(-175%); opacity:0; }
+    .spin-wrap{ position:absolute; left:50%; top:50%; width:16px; height:16px; margin:-8px 0 0 -8px;
+      transform:translateY(220%); opacity:0; transition:transform .3s cubic-bezier(.6,0,.25,1), opacity .22s ease; }
+    .btn.loading .spin-wrap{ transform:translateY(0); opacity:1; }
+    .spin-ic{ display:block; width:16px; height:16px; border:2px solid rgba(255,255,255,.45); border-top-color:#fff; border-radius:50%; animation:btn-spin .7s linear infinite; }
+    @keyframes btn-spin{ to{ transform:rotate(360deg); } }
+
+    .foot-loose{ position:absolute; left:0; right:0; bottom:18px; text-align:center; color:#6b7280; font-size:12px; font-weight:600; letter-spacing:.02em; }
+
+    /* la app de abajo, para que la persiana tenga a donde abrirse */
+    .app-sidebar{ width:72px; flex:0 0 72px; background:var(--sidebar); border-right:1px solid var(--border);
+      display:flex; flex-direction:column; align-items:center; padding:74px 0 16px; gap:12px; }
+    .app-nav{ width:48px; height:48px; border-radius:13px; background:#161a21; border:1px solid var(--modal-border);
+      color:var(--icon); display:flex; align-items:center; justify-content:center; }
+    .app-nav.active{ background:var(--accent-primary); border-color:var(--accent-primary); color:#fff; }
+    .app-nav svg{ width:28px; height:28px; display:block; }
+    .app-main{ flex:1; display:flex; align-items:center; justify-content:center; background:var(--bg); }
+    .empty-state{ color:#3a414d; font-size:17px; font-weight:800; letter-spacing:.2em; text-transform:uppercase; }
+
+    @keyframes err-border{ 0%{ border-color:var(--modal-border); background:var(--input-bg);} 30%{ border-color:var(--danger); background:rgba(229,72,77,.10);} 70%,100%{ border-color:var(--modal-border); background:var(--input-bg);} }
+    .ff.error input{ animation:err-border .85s ease-out; }
+    .auth-msg{ margin:12px 2px 0; color:var(--danger); font-size:12.5px; font-weight:600; min-height:16px; text-align:center; }
+  </style>
+</head>
+<body>
+  <a class="logo-fixed" id="brand" href="#" aria-label="BillCount">
+    {% include "_logo.svg" %}
+  </a>
+
+  <div class="screen screen-login" id="screen-login">
+    <div class="auth-box">
+      <h1 class="auth-title">¡Bienvenido a BillCount!</h1>
+      <form id="login-form" action="{{ url_for('login') }}" method="post" autocomplete="on" novalidate>
+        <input type="hidden" name="next" value="{{ siguiente }}">
+        <div class="ff" id="ff-user">
+          <input type="text" id="login-user" name="usuario" placeholder=" " autocomplete="username">
+          <label for="login-user">Usuario</label>
+        </div>
+        <div class="ff ff-pw" id="ff-pass">
+          <input type="password" id="login-pass" name="clave" placeholder=" " autocomplete="current-password">
+          <label for="login-pass">Contraseña</label>
+          <button type="button" class="pw-toggle" id="pw-toggle" aria-label="Mostrar contraseña" title="Mostrar/ocultar">
+            <svg id="pw-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+            </svg>
+          </button>
+        </div>
+        <div class="row">
+          <label class="remember">
+            <input type="checkbox" id="remember" name="recordarme">
+            <span class="box"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
+            Recordarme
+          </label>
+          <button type="submit" class="btn btn-primary" id="login-btn">
+            <span class="btn-txt">Login</span>
+            <span class="spin-wrap"><span class="spin-ic"></span></span>
+          </button>
+        </div>
+        <p class="auth-msg" id="auth-msg">{{ error or "" }}</p>
+      </form>
+    </div>
+    <div class="foot-loose">BillCount&reg; &copy; 2026</div>
+  </div>
+
+  <div class="screen screen-app" aria-hidden="true">
+    <nav class="app-sidebar">
+      <div class="app-nav active" title="Billetes">
+        <svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="6" width="20" height="12" rx="2.5"/><circle cx="12" cy="12" r="3" fill="#161a21"/></svg>
+      </div>
+      <div class="app-nav" title="Resumen">
+        <svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="8" height="10" rx="1.7"/><rect x="13" y="3" width="8" height="6" rx="1.7"/><rect x="3" y="15" width="8" height="6" rx="1.7"/><rect x="13" y="11" width="8" height="10" rx="1.7"/></svg>
+      </div>
+    </nav>
+    <main class="app-main"><div class="empty-state">BillCount</div></main>
+  </div>
+
+  <script>
+    var brand = document.getElementById('brand'), brandSvg = brand.querySelector('svg');
+    function spinLogo(){ brandSvg.classList.remove('spin'); void brandSvg.offsetWidth; brandSvg.classList.add('spin'); }
+    brand.addEventListener('click', function(e){ e.preventDefault(); spinLogo(); });
+    brandSvg.addEventListener('animationend', function(){ brandSvg.classList.remove('spin'); });
+
+    var EYE='<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>';
+    var EYE_OFF='<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>';
+    var pass=document.getElementById('login-pass'), toggle=document.getElementById('pw-toggle'), eye=document.getElementById('pw-eye');
+    toggle.addEventListener('click', function(){ var s=pass.type==='password'; pass.type=s?'text':'password'; eye.innerHTML=s?EYE_OFF:EYE; toggle.setAttribute('aria-label', s?'Ocultar contraseña':'Mostrar contraseña'); pass.focus(); });
+
+    // Recordarme: SOLO el usuario. La contraseña no se guarda nunca en el navegador.
+    var userEl=document.getElementById('login-user'), remEl=document.getElementById('remember');
+    try{ var saved=localStorage.getItem('billcount_usuario'); if(saved){ userEl.value=saved; remEl.checked=true; pass.focus(); } }catch(e){}
+
+    var form=document.getElementById('login-form'), btn=document.getElementById('login-btn'), msg=document.getElementById('auth-msg');
+    form.addEventListener('submit', function(e){
+      e.preventDefault();
+      try{ if(remEl.checked) localStorage.setItem('billcount_usuario', userEl.value||''); else localStorage.removeItem('billcount_usuario'); }catch(err){}
+      msg.textContent=''; btn.classList.add('loading'); btn.disabled=true;
+
+      fetch(form.action, { method:'POST', body:new FormData(form), headers:{'Accept':'application/json'} })
+        .then(function(r){ return r.json().then(function(j){ return {ok:r.ok, j:j}; }); })
+        .then(function(res){
+          if(res.ok && res.j.ok){
+            // la persiana sube y recien despues se navega: la app de abajo ya
+            // esta dibujada, asi que la transicion no muestra una pantalla vacia
+            document.body.classList.add('go'); spinLogo();
+            setTimeout(function(){ window.location = res.j.destino || '/'; }, 620);
+            return;
+          }
+          fallar(res.j && res.j.error);
+        })
+        .catch(function(){ fallar('no pude hablar con el servidor'); });
+    });
+
+    function fallar(texto){
+      btn.classList.remove('loading'); btn.disabled=false;
+      msg.textContent = texto || 'Usuario o contraseña incorrectos';
+      ['ff-user','ff-pass'].forEach(function(id){
+        var el=document.getElementById(id); el.classList.remove('error'); void el.offsetWidth; el.classList.add('error');
+      });
+      pass.value=''; pass.focus();
+    }
+  </script>
+</body>
+</html>

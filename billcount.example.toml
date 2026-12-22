@@ -1,0 +1,143 @@
+# =====================================================================
+#  BillCount -- configuracion del sistema
+# =====================================================================
+#
+#  Este archivo es TODO lo que el sistema necesita saber. Se edita en una
+#  maquina, se manda, y del otro lado el sistema se reinterpreta entero.
+#
+#  ACA NO VAN SECRETOS. Ni la URL de la camara ni la clave de la base: el
+#  archivo esta hecho para mandarse, y una URL de RTSP lleva usuario y
+#  contrasena adentro. En su lugar va el NOMBRE de la variable de entorno
+#  donde vive el secreto, que se completa en cada maquina.
+#
+#  Todo lo geometrico va normalizado de 0 a 1, nunca en pixeles: asi la
+#  misma calibracion sirve lo mismo en 960 que en 4K.
+# =====================================================================
+
+# Version del FORMATO, no del sistema. Sirve para que un config viejo se
+# reconozca como viejo en vez de leerse mal en silencio.
+version = 1
+
+# Quien es este sistema. `nombre` es lo que despues aparece en los
+# reportes; `camara_codigo` tiene que existir en la tabla cameras.
+# `zona_horaria` decide donde corta el dia (la base guarda en UTC).
+[sistema]
+nombre = "Caja del consultorio"
+camara_codigo = "cam1"
+zona_horaria = "-03:00"
+
+# De donde sale el video.
+#   tipo = "archivo"  -> usa `archivo`
+#   tipo = "rtsp"     -> la URL esta en la variable de entorno que
+#                         nombra `rtsp_variable`. NO se escribe aca.
+[fuente]
+tipo = "archivo"
+archivo = "/data/ejemplo.mp4"
+rtsp_variable = "CAMARA_RTSP"
+repetir = false
+
+# El modelo y como se lo corre. `tamano_entrada` en 0 usa el que
+# traiga el modelo. `dispositivo` es "cpu" o el numero de la GPU.
+[modelo]
+archivo = "models/billetes.pt"
+confianza = 0.3
+tamano_entrada = 0
+dispositivo = "cpu"
+tracker = "configs/bytetrack.yaml"
+
+# COMO se decide que algo es un billete.
+#   modo = "linea"  cuenta cada cruce de la linea de conteo. La
+#                   identidad del billete solo tiene que aguantar UN
+#                   frame, asi que da igual si el tracker le cambia
+#                   el id. Usa ventana / ventana_previa.
+#   modo = "track"  un track estable es un billete (el modelo viejo).
+#                   Usa frames_minimos / cerrar_despues_de /
+#                   descartar_fragmentos, que en modo linea no hacen
+#                   nada.
+#   ventana         frames DESPUES del cruce que se miran para votar
+#                   la denominacion; ventana_previa, los de antes.
+#   voto_minimo     que tan claro tiene que ser el voto. Abajo de
+#                   esto el billete se cuenta igual, marcado dudoso.
+#   cerrar_despues_de  TIENE que ser menor que el track_buffer de
+#                   ByteTrack (60) o se cuenta dos veces.
+[conteo]
+modo = "linea"
+frames_minimos = 7
+cerrar_despues_de = 12
+descartar_fragmentos = true
+ventana = 15
+ventana_previa = 10
+voto_minimo = 0.7
+
+# La linea de conteo: un billete se cuenta cuando la CRUZA.
+#   a, b      las dos puntas, en coordenadas normalizadas 0..1.
+#             Vacias = sin linea. En modo linea eso no cuenta nada.
+#   sentido   +1 o -1: cual de los dos cruces cuenta. Existe porque
+#             un billete que va y vuelve cruza dos veces, y mover el
+#             fajo para atras no tiene que sumar.
+#   margen    banda muerta a cada lado. Es lo que hace que un billete
+#             apoyado justo encima tiemble sin contar una vez por
+#             temblor. Se dibuja en el Studio, no se escribe a mano.
+[linea]
+a = [0.42, 0.05]
+b = [0.38, 0.95]
+sentido = 1
+nombre = "línea de conteo"
+margen = 0.02
+
+# El video que se ve en el Studio y en la web. No afecta al conteo:
+# el detector siempre analiza el frame completo.
+#   ancho          0 = tamano original. 960 alcanza para calibrar.
+#   cada_n_frames  1 = todos. Subirlo hace que el preview salte.
+[publicacion]
+ancho = 960
+cada_n_frames = 1
+fps_stream = 25
+
+# Donde se guardan los billetes. La clave NO va aca: va en la
+# variable de entorno que nombra `clave_variable`.
+[base]
+host = "mysql"
+puerto = 3306
+nombre = "billcount"
+usuario = "billcount_app"
+clave_variable = "DB_PASSWORD"
+
+# Como se dibuja el overlay. Los colores van [B, G, R] de 0 a 255,
+# que es el orden de OpenCV.
+#   color_contando  gris: lo estoy viendo, todavia no lo conte
+#   color_contado   verde: entra al total
+#   color_fallido   rojo: descartado
+#   label_fondo     recuadro oscuro detras del texto, 0 = ninguno
+[apariencia]
+color_contando = [170, 170, 170]
+color_contado = [90, 220, 90]
+color_fallido = [80, 80, 240]
+box_thickness = 2
+show_label = true
+show_conf = false
+show_progress = true
+label_scale = 0.6
+label_thickness = 1
+label_fondo = 0.0
+zone_color = [120, 220, 120]
+zone_thickness = 2
+zone_dim_outside = 0.35
+hud_show = true
+hud_scale = 0.5
+
+# Las zonas de conteo. Solo se cuenta lo que este ADENTRO de una zona que
+# cuente; sin ninguna zona, se cuenta el cuadro entero.
+#
+# `puntos` es un poligono de 3 o mas vertices en coordenadas normalizadas.
+# Un rectangulo es el caso de cuatro puntos, asi que no hay dos cosas
+# distintas que mantener.
+#
+# Se pueden poner varias zonas: cada billete queda asociado a la zona donde
+# se conto, y eso es lo que despues permite separar los totales por puesto.
+
+[[zonas]]
+nombre = "bandeja"
+id = "bandeja"
+puntos = [[0.14, 0.16], [0.85, 0.16], [0.85, 0.91], [0.14, 0.91]]
+cuenta = true

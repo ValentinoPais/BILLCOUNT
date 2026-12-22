@@ -1,0 +1,284 @@
+# BillCount -- infraestructura base.
+#
+# Cuatro servicios, misma arquitectura que el sistema de vision del que sale:
+#   mysql        Percona 8.4, con el schema de billetes cargado al inicializar.
+#   bill-counter YOLO + ByteTrack. Cuenta billetes y los persiste.
+#   web          placeholder vacio (el dashboard va aca).
+#   nginx        termina el TLS y es el UNICO puerto publicado.
+#
+# Uso:
+#   docker compose up -d --build          levanta los cuatro
+#   docker compose up -d mysql web nginx  solo la base (sin el detector)
+#   docker compose ps / logs -f           estado y logs
+#   docker compose down                   apaga.  NUNCA con -v: borra la DB.
+#
+# La web queda en https://localhost:8000 (cert self-signed: el navegador avisa).
+services:
+
+  # ---------------------------------------------------------------- base de datos
+  mysql:
+    image: percona/percona-server:8.4
+    container_name: billcount-mysql
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --log-error=/var/lib/mysql/error.log
+      - --slow_query_log=1
+      - --slow_query_log_file=/var/lib/mysql/slow.log
+      # El presupuesto de una consulta del dashboard es un segundo. El default de
+      # Percona solo loguea las que pasan de DIEZ, asi que lo que apenas hacia
+      # gatear la pagina no aparecia nunca. En 1s el slow log pasa a ser la alarma
+      # de ese presupuesto en vez de un registro de catastrofes.
+      - --long_query_time=1
+      - --innodb-buffer-pool-size=${DB_BUFFER_POOL_SIZE:-1G}
+    environment:
+      # Credenciales de DESARROLLO (no son secretos). Sobreescribir via .env.
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-devroot}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-billcount}
+      MYSQL_USER: ${MYSQL_USER:-billcount_app}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-devapp}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # Solo corren la PRIMERA vez, con el datadir vacio. Si cambias el schema
+      # despues, hace falta una migracion, no editar estos archivos.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- detector
+  bill-counter:
+    build:
+      context: ./bill-counter
+    container_name: billcount-counter
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      VIDEO_SOURCE: ${VIDEO_SOURCE:-/data/test.mp4}
+      MODEL: ${MODEL:-yolo11n.pt}
+      TRACKER: ${TRACKER:-configs/bytetrack.yaml}
+      CONF: ${CONF:-0.3}
+      IMGSZ: ${IMGSZ:-}
+      DEVICE: ${DEVICE:-cpu}
+      # Frames minimos para que un track cuente como billete: filtra parpadeos.
+      # Red de seguridad contra ruido, nada mas. La defensa real contra el doble
+      # conteo es el descarte de fragmentos, que se decide POR BILLETE mirando si
+      # hay otro track en el mismo lugar -- no depende de los fps ni de la
+      # velocidad de las manos, asi que no hay nada que recalibrar.
+      MIN_FRAMES: ${MIN_FRAMES:-3}
+      # Que tan claro tiene que ser el voto de la denominacion para darla por
+      # buena. Abajo de esto el billete SE CUENTA IGUAL pero queda marcado
+      # dudoso: el billete existe, lo que no esta claro es cuanto vale. Bajarlo
+      # a 0 apaga el chequeo.
+      VOTO_MINIMO: ${VOTO_MINIMO:-0.70}
+      # COMO se decide que algo es un billete:
+      #   track  un track estable es un billete. Depende de que el tracker
+      #          mantenga el id, y no lo mantiene: una mano que pasa por encima
+      #          se lo cambia, y reordenar el fajo hace aparecer billetes
+      #          "nuevos" que ya estaban.
+      #   linea  se cuenta cada CRUCE de la linea de conteo. La identidad deja
+      #          de tener que durar toda la vida del billete y solo tiene que
+      #          aguantar un frame. Ver src/lineas.py.
+      #   gesto  se cuenta cada vez que la mano que cuenta va a buscar otro
+      #          billete al fajo. No mira el billete para decidir CUANDO: mira
+      #          las manos. Ver src/manos.py.
+      MODO_CONTEO: ${MODO_CONTEO:-track}
+      # Modo gesto: que mano arranca sosteniendo el fajo. Es solo la hipotesis
+      # inicial -- el sistema la corrige mirando cual de las dos se mueve menos.
+      SOSTIENE: ${SOSTIENE:-izq}
+      # Fuera de /app/models a proposito: esa carpeta es un bind-mount del
+      # host y taparia el modelo que trae la imagen.
+      HANDS_MODEL: ${HANDS_MODEL:-/opt/mediapipe/hand_landmarker.task}
+      MIGRACIONES: ${MIGRACIONES-/migraciones}
+      # Modo gesto: TODOS los frames de cada billete, para poder contestar "¿por
+      # que conto ESTE billete?". Vacio = solo la mejor foto.
+      TIRA_FRAMES: ${TIRA_FRAMES-/data/tira}
+      # LAS DOS VENTANAS DE VOTOS, JUNTAS Y UNA SOLA VEZ. El cruce de la linea
+      # --o la entrada a la zona-- decide CUANDO se cuenta; estas deciden QUE
+      # es. Estaban repartidas en dos lugares del archivo y VENTANA_PREVIA
+      # termino definida dos veces con valores distintos: docker no arranca y
+      # el mensaje habla de una linea que no dice nada del problema.
+      #
+      #   VENTANA         frames DESPUES del cruce (modo linea)
+      #   VENTANA_POST    frames DESPUES de entrar (modo zona). El frame de la
+      #                   entrada es el mas movido de todos.
+      #   VENTANA_PREVIA  frames de ANTES. En modo zona son los mejores: el
+      #                   billete todavia se ve entero, sin la mano encima.
+      VENTANA: ${VENTANA:-15}
+      VENTANA_PREVIA: ${VENTANA_PREVIA:-3}
+      VENTANA_POST: ${VENTANA_POST:-3}
+      # Recorte guardado de cada billete contado: es lo que hace auditable la
+      # tabla. "Un $10.000 a las 14:32" no le sirve a nadie si no se puede
+      # MIRAR. Va al bind-mount /data para que se pueda abrir desde Windows con
+      # el explorador; vacio = sin snapshots.
+      SNAPSHOTS_PATH: ${SNAPSHOTS_PATH-/data/snapshots}
+      # Poner en false para MEDIR cuantos fragmentos hay (se cuentan igual).
+      DESCARTAR_FRAGMENTOS: ${DESCARTAR_FRAGMENTOS:-true}
+      # Frames sin ver el track antes de cerrar el billete. TIENE que ser menor
+      # que el track_buffer de bytetrack.yaml (60), si no se cierra un billete
+      # que el tracker todavia podria re-asociar y se cuenta dos veces.
+      CLOSE_AFTER: ${CLOSE_AFTER:-12}
+      SESSION_LABEL: ${SESSION_LABEL:-}
+      # Calibracion: la zona-mascara, en coords normalizadas 0..1. Vive en
+      # el bind-mount /data para que sobreviva a recrear el contenedor, y el
+      # detector la relee sola cuando cambia (recalibrar sin reiniciar).
+      ZONES_PATH: ${ZONES_PATH:-/data/zones.json}
+      # Colores y grosores del overlay. Lo edita el Studio y el detector lo
+      # relee solo: se puede cambiar un color y verlo en el preview al instante.
+      ESTILO_PATH: ${ESTILO_PATH:-/data/estilo.json}
+      # Frame anotado para el preview. Va al volumen NOMBRADO /shared, no a
+      # /data: en Windows el bind-mount es lento y escribir un JPEG por frame
+      # ahi hace que el preview se atrase y se congele. Vacio = preview apagado.
+      PUBLISH_PATH: ${PUBLISH_PATH-/shared/live.jpg}
+      # TODOS los frames: publicar es barato cuando se publica achicado, y
+      # saltear frames es lo que hace que el preview se vea a los saltos.
+      PUBLISH_EVERY: ${PUBLISH_EVERY:-1}
+      # Ancho del frame publicado. Un preview de 4K cuesta caro tres veces
+      # (codificar, transferir, decodificar) y se ve igual. 0 = tamano completo.
+      PUBLISH_WIDTH: ${PUBLISH_WIDTH:-960}
+      STATUS_FILE: ${STATUS_FILE:-/shared/status.json}
+      # Reiniciar el video al terminar. Util para calibrar con un archivo corto.
+      LOOP: ${LOOP:-}
+      LOG_EVERY: ${LOG_EVERY:-30}
+      HEARTBEAT_EVERY: ${HEARTBEAT_EVERY:-30}
+      # Los logs van a un ARCHIVO ademas de a la consola: `docker compose logs`
+      # muestra lo ultimo y se pierde al recrear el contenedor, y la pregunta
+      # sobre una corrida llega siempre despues. Vacio = solo consola.
+      LOG_DIR: ${LOG_DIR-/data/log}
+      YOLO_CONFIG_DIR: /tmp
+      # Persistencia directa en Percona. DB_HOST = nombre del servicio.
+      DB_ENABLED: ${DB_ENABLED:-1}
+      DB_HOST: ${DB_HOST:-mysql}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_NAME: ${DB_NAME:-billcount}
+      DB_USER: ${DB_USER:-billcount_app}
+      DB_PASSWORD: ${DB_PASSWORD:-devapp}
+      # Tiene que coincidir con una fila de `cameras` (el seed crea 'cam1').
+      CAMERA_CODE: ${CAMERA_CODE:-cam1}
+      # RTSP sobre TCP: muchisimos menos errores de decode que UDP.
+      # timeout en microsegundos: si la camara queda muda (TCP abierto pero sin
+      # datos), cap.read() corta a los 10s y dispara la reconexion en vez de
+      # bloquear para siempre.
+      OPENCV_FFMPEG_CAPTURE_OPTIONS: "rtsp_transport;tcp|timeout;10000000"
+    volumes:
+      - ./data:/data
+      - ./clips:/clips
+      - ./bill-counter/app/models:/app/models
+      # Las migraciones de la base. El detector las corre al arrancar: son
+      # idempotentes, y asi no hay un paso manual que se pueda olvidar.
+      - ./db/migrations:/migraciones:ro
+      - rt-share:/shared   # frame anotado + estado (rapido, no bind-mount)
+    stdin_open: true
+    tty: true
+    # Al recibir SIGTERM el detector cierra los tracks abiertos y drena lo que
+    # tenga en buffer antes de cerrar MySQL. El default de Docker son 10s, que lo
+    # mataria a mitad del drenaje y perderia justo los billetes que ese drenaje
+    # existe para salvar.
+    stop_grace_period: 45s
+    # A proposito "no" y no "unless-stopped": con una fuente de ARCHIVO el
+    # detector termina solo, y reiniciarlo lo dejaria en un loop infinito
+    # recontando el mismo video. Con una camara en vivo, cambiar a
+    # `unless-stopped` para que se recupere solo.
+    restart: "no"
+    # Webcam en Linux:
+    # devices:
+    #   - /dev/video0:/dev/video0
+
+  # ---------------------------------------------------------------- web (vacia)
+  web:
+    build:
+      context: ./web
+    container_name: billcount-web
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      # De donde lee el preview. Es el MISMO archivo que escribe el detector: el
+      # navegador ve exactamente lo que el detector dibujo, no una segunda
+      # inferencia sobre el mismo video.
+      LIVE_PATH: ${LIVE_PATH:-/shared/live.jpg}
+      STATUS_FILE: ${STATUS_FILE:-/shared/status.json}
+      ZONES_PATH: ${ZONES_PATH:-/data/zones.json}
+      # Colores y grosores del overlay. Lo edita el Studio y el detector lo
+      # relee solo: se puede cambiar un color y verlo en el preview al instante.
+      ESTILO_PATH: ${ESTILO_PATH:-/data/estilo.json}
+      STREAM_FPS: ${STREAM_FPS:-25}
+      # Lectura de los billetes contados, para los reportes y mas adelante
+      # el dashboard. La web nunca escribe en bills: solo lee.
+      DB_HOST: ${DB_HOST:-mysql}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_NAME: ${DB_NAME:-billcount}
+      DB_USER: ${DB_USER:-billcount_app}
+      DB_PASSWORD: ${DB_PASSWORD:-devapp}
+      # Corte del dia para los totales. La base guarda en UTC a proposito (no se
+      # corre con el horario de verano ni al mudar de servidor) y el dia se arma
+      # al consultar.
+      TZ_OFFSET: ${TZ_OFFSET:--03:00}
+      LOG_DIR: ${LOG_DIR-/data/log}
+      # Los recortes de cada billete. La web los SIRVE; el que los escribe es el
+      # detector. Es la misma carpeta montada en los dos contenedores.
+      SNAPSHOTS_PATH: ${SNAPSHOTS_PATH-/data/snapshots}
+      # --- acceso ---
+      # La pagina muestra cuanta plata se conto y fotos de los billetes: en la
+      # red de un local eso no puede quedar abierto. Usuario y clave para el
+      # navegador; token para el Studio, que no tiene donde escribirlos.
+      WEB_USER: ${WEB_USER:-admin}
+      WEB_PASSWORD: ${WEB_PASSWORD:-billcount}
+      API_TOKEN: ${API_TOKEN:-}
+      # Firma las cookies de sesion. Sin esto se genera uno al azar por arranque
+      # y reiniciar la web cierra las sesiones abiertas.
+      SECRET_KEY: ${SECRET_KEY:-}
+    volumes:
+      # Dev: codigo vivo, sin rebuild. La imagen ya trae las dependencias.
+      - ./web:/app
+      # Lectura y escritura: la pagina de calibracion guarda zones.json aca.
+      - ./data:/data
+      - rt-share:/shared
+      # Solo lectura: la web importa los MISMOS modulos que usa el detector
+      # (zonas y estilo) en vez de tener su propia copia del formato. Una sola
+      # fuente de verdad -- dos copias del parser de zones.json divergen siempre.
+      #
+      # Va a /opt/billcount y NO a /app/billsrc a proposito: /app ya es un bind
+      # mount, y montar adentro de otro bind mount es fragil en Docker Desktop
+      # para Windows -- Docker crea el punto de montaje en la carpeta del host
+      # (aparecia un web/billsrc vacio) y el contenido a veces no llega. Montado
+      # afuera, es un bind mount comun y corriente.
+      - ./bill-counter/app/src:/opt/billcount/billsrc:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://localhost:8080/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    # Sin `ports:` a proposito: escucha 8080 adentro y solo nginx la alcanza por
+    # la red del bridge. Publicarla expondria HTTP plano.
+
+  # ---------------------------------------------------------------- nginx (TLS)
+  nginx:
+    build:
+      context: ./nginx
+    container_name: billcount-nginx
+    depends_on:
+      - web
+    ports:
+      # El UNICO puerto publicado. Configurable a proposito: el proyecto de cafes
+      # (vision-lab y inteliax-web) tambien publica el 8000, y el puerto del host
+      # es un recurso GLOBAL de la maquina -- dos proyectos pueden pedirlo, pero
+      # solo uno lo consigue. Con 8001 por defecto los dos conviven.
+      - "${WEB_PORT:-8001}:8000"
+    restart: unless-stopped
+
+volumes:
+  # Archivos de tiempo real entre el detector y la web (frame anotado + estado).
+  # Volumen NOMBRADO (vive en la VM de Docker) = rapido. Un bind-mount a Windows
+  # aca hace que el preview se congele.
+  rt-share:
+  # Datos de la base. Persistente: sobrevive a `docker compose down`, a recrear
+  # contenedores y a actualizar la imagen. NUNCA usar `docker compose down -v`.
+  mysql-data:
